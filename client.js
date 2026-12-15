@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
       keyHint: 'On this computer the full key is shown and copied. On remote devices it stays masked.',
       lanHint: 'LAN mode is on: devices on the same Wi-Fi can connect.',
       local: 'This device (127.0.0.1)', lanOnly: 'LAN / same Wi-Fi', copyLocal: 'Copy local config', copyLan: 'Copy LAN config', refresh: 'Refresh', regen: 'Regenerate key', setKey: 'Set key manually', keySet: 'Key updated', keyFail: 'Failed to update key', usage: 'Token usage (last 7 days)', calls: 'Requests', tokens: 'Tokens', bySource: 'By source', byModel: 'By model', noUsage: 'No usage yet',
+      contribute: 'Share models to public relay', contributeDesc: 'Off by default. Turn on only if you agree to share your configured models to the public relay so others can call them. Your machine must stay on.', contributeOn: 'Sharing is ON', contributeOff: 'Sharing is OFF', turnOn: 'Turn on sharing', turnOff: 'Turn off sharing', relaySite: 'Open relay console', contributeWarn: 'Only share models you are allowed to share.',
     }
     const zh = {
       title: '模型网关', desc: '把 DSH 的模型提供给其它 AI 软件使用',
@@ -31,6 +32,7 @@ window.__ModuleLoader__.load({
       keyHint: '本机可查看并复制完整 Key；局域网设备上只显示脱敏形式。',
       lanHint: '已开启局域网模式：同一 WiFi 下的设备都能连接。',
       local: '本机 (127.0.0.1)', lanOnly: '局域网 / 同一 WiFi', copyLocal: '复制本机配置', copyLan: '复制局域网配置', refresh: '刷新', regen: '重新生成 Key', setKey: '手动设置 Key', keySet: 'Key 已更新', keyFail: '更新 Key 失败', usage: 'Token 用量（近 7 天）', calls: '请求数', tokens: 'Token 数', bySource: '按来源', byModel: '按模型', noUsage: '暂无用量',
+      contribute: '贡献模型到公网中转站', contributeDesc: '默认关闭。只有你主动开启后，才会把你配置的模型上传到公网中转站给别人调用；开启期间你的电脑需要保持开机。', contributeOn: '已开启贡献', contributeOff: '未开启贡献', turnOn: '开启贡献', turnOff: '关闭贡献', relaySite: '打开中转站控制台', contributeWarn: '只贡献你有权分享的模型。',
     }
 
     function GatewayPanel(props) {
@@ -38,12 +40,13 @@ window.__ModuleLoader__.load({
       const [info, setInfo] = useState(null)
       const [copied, setCopied] = useState('')
       const [usage, setUsage] = useState(null)
+      const [contribute, setContribute] = useState(null)
 
       const load = () => {
         const host = window.location.hostname || '127.0.0.1';
         fetch('http://' + host + ':8787/info')
           .then(r => r.ok ? r.json() : Promise.reject(r.status))
-          .then(setInfo)
+          .then(d => { setInfo(d); setContribute({ enabled: !!d.contributeEnabled, tokenSet: !!d.contributeTokenSet }); })
           .catch(() => setInfo(null))
       }
       const loadUsage = () => {
@@ -61,6 +64,19 @@ window.__ModuleLoader__.load({
           setCopied(which)
           setTimeout(() => setCopied(''), 1600)
         } catch (e) { console.error('[model-gateway] clipboard', e) }
+      }
+
+      async function toggleContribute(enabled) {
+        try {
+          const host = window.location.hostname || '127.0.0.1';
+          const r = await fetch('http://' + host + ':8787/info/contribute', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled }),
+          });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const d = await r.json();
+          setContribute({ enabled: !!d.enabled, tokenSet: !!d.tokenSet });
+        } catch (e) { console.error('[model-gateway] contribute', e); window.alert(t('keyFail')); }
       }
 
       async function changeKey(mode) {
@@ -142,6 +158,19 @@ window.__ModuleLoader__.load({
                 h('div', {}, t('byModel') + ': ' + Object.entries(usage.byModel || {}).slice(0, 5).map(([k, v]) => k.split('/').pop() + ' ' + v.tokens).join(' / ')),
               )
             : h('div', { style: { color: 'var(--dsw-alias-label-caption)', fontSize: '12px' } }, t('noUsage')),
+        ),
+        h('div', { style: { marginTop: '12px', paddingTop: '10px', borderTop: '0.5px solid var(--dsw-alias-border-l4)' } },
+          h('h4', { style: { margin: '0 0 6px', fontSize: '13px', fontWeight: 600 } }, t('contribute')),
+          h('p', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: '18px', margin: '0 0 8px' } }, t('contributeDesc')),
+          h('p', { style: { color: 'var(--dsw-alias-state-error, #d93025)', fontSize: '12px', margin: '0 0 8px' } }, t('contributeWarn')),
+          h('p', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', margin: '0 0 8px' } },
+            contribute && contribute.enabled ? t('contributeOn') : t('contributeOff')),
+          h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' } },
+            h('button', { type: 'button', disabled: !info || !info.trusted || (contribute && contribute.enabled), onClick: () => toggleContribute(true), style: btn }, t('turnOn')),
+            h('button', { type: 'button', disabled: !info || !info.trusted || !(contribute && contribute.enabled), onClick: () => toggleContribute(false), style: btn }, t('turnOff')),
+          ),
+          h('a', { href: 'https://xiaokai-useful-box.us.ci/#/llmproxy', target: '_blank', rel: 'noreferrer',
+                   style: { color: 'var(--dsw-alias-interactive-fg-primary, #2563eb)', fontSize: '12px' } }, t('relaySite')),
         ),
         h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
           h('button', { type: 'button', onClick: () => copyText(localCfg, 'loc'), style: btn }, copied === 'loc' ? t('copied') : t('copyLocal')),
