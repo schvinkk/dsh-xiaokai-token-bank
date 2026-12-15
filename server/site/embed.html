@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 中转站 - 嵌入板块</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+body{margin:0;padding:8px;background:#fff;max-width:none}
+.app{max-width:100%;padding:0}
+header{margin-bottom:12px;padding-bottom:8px}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+<div class="logo" style="font-size:1rem;">AI 中转站</div>
+<span class="badge" id="upstreamBadge">…</span>
+<div style="margin-left:auto; font-size:11px; color:#6b7280;" id="userInfo">未登录</div>
+<div style="font-size:11px; color:#16a34a; font-weight:bold;" id="balanceInfo">余额：0.00 元</div>
+</header>
+
+<div class="nav" style="margin-bottom:8px; padding-bottom:8px;">
+<button onclick="showTab('login')" id="nav-login" class="active">登录</button>
+<button onclick="showTab('register')" id="nav-register">注册</button>
+<button onclick="showTab('keys')" id="nav-keys">API Key</button>
+<button onclick="showTab('usage')" id="nav-usage">用量</button>
+<button onclick="showTab('chat')" id="nav-chat">对话</button>
+</div>
+
+<div class="tab active" id="tab-login">
+<h3 style="font-size:0.9rem;">登录</h3>
+<input id="lg_user" type="text" placeholder="用户名">
+<input id="lg_pass" type="password" placeholder="密码">
+<button class="btn primary" onclick="doLogin()" style="padding:6px 12px;font-size:13px;">登录</button>
+<div id="lg_msg" class="msg"></div>
+</div>
+
+<div class="tab" id="tab-register">
+<h3 style="font-size:0.9rem;">注册</h3>
+<input id="rg_user" type="text" placeholder="用户名">
+<input id="rg_email" type="email" placeholder="邮箱">
+<input id="rg_pass" type="password" placeholder="密码">
+<button class="btn primary" onclick="doRegister()" style="padding:6px 12px;font-size:13px;">注册</button>
+<div id="rg_msg" class="msg"></div>
+</div>
+
+<div class="tab" id="tab-keys">
+<h3 style="font-size:0.9rem;">API Key 管理</h3>
+<div class="keybox" id="keyBox" style="display:none;"></div>
+<div style="margin:8px 0;">
+<button class="btn primary" onclick="fetchKey()" style="padding:6px 12px;font-size:13px;">新建一把 Key</button>
+<button class="btn danger" onclick="logout()" style="padding:6px 12px;font-size:13px;">退出</button>
+</div>
+<table id="keyTable"><thead><tr><th>前缀</th><th>名称</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>
+<div id="keys_msg" class="msg"></div>
+</div>
+
+<div class="tab" id="tab-usage">
+<h3 style="font-size:0.9rem;">最近用量</h3>
+<table id="usageTable"><thead><tr><th>时间</th><th>模型</th><th>tokens</th><th>花费</th></tr></thead><tbody></tbody></table>
+</div>
+
+<div class="tab" id="tab-chat">
+<h3 style="font-size:0.9rem;">对话测试</h3>
+<div style="margin-bottom:8px;">
+<button class="btn primary" onclick="doSignIn()" style="margin-right:8px;padding:6px 12px;font-size:13px;">每日签到</button>
+<span id="signinMsg" class="msg" style="display:inline;font-size:11px;"></span>
+</div>
+<select id="chat_model" style="padding:6px 10px;font-size:13px;"></select>
+<label style="font-size:11px;color:#6b7280;">思考强度</label>
+<select id="chat_effort" style="padding:6px 10px;font-size:13px;">
+<option value="">默认</option>
+<option value="minimal">minimal</option>
+<option value="low">low</option>
+<option value="medium">medium</option>
+<option value="high">high</option>
+<option value="xhigh">xhigh</option>
+</select>
+<textarea id="chat_msg" rows="3" placeholder="输入消息..."></textarea>
+<button class="btn primary" onclick="doChat()" style="padding:6px 12px;font-size:13px;">发送</button>
+<div id="chat_msg_out" class="msg"></div>
+<pre id="chat_res" style="font-size:11px;"></pre>
+</div>
+
+</div>
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

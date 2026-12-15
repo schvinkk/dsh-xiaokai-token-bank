@@ -1,0 +1,16 @@
+{
+  "name": "@dsh-gateway/dsh-plugin-entry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DeepSeek Harness host plugin entry for the DSH Model Gateway local adapter bridge.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dsh-gateway/dsh-adapter": "workspace:*",
+    "@dsh-gateway/core": "workspace:*"
+  }
+}

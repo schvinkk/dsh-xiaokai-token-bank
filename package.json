@@ -1,0 +1,88 @@
+{
+  "name": "@schvinkk/dsh-xiaokai-token-bank",
+  "version": "0.2.1-alpha.6",
+  "private": false,
+  "description": "DSH 模型网关 + AI 中转站（合并版）：把 DSH 已配置模型暴露为本机/局域网/公网可用的 OpenAI/Anthropic API，并内置多用户注册、API Key、余额计费、用量统计的中转站。",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "llm",
+    "llm-gateway",
+    "model-gateway",
+    "openai-compatible",
+    "anthropic-compatible",
+    "claude-code",
+    "local-ai",
+    "typescript",
+    "dsh-plugin"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.0 <0.5.0"
+  },
+  "main": "./packages/dsh-plugin/lib/index.js",
+  "exports": {
+    ".": "./packages/dsh-plugin/lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./client": "./client.js"
+  },
+  "icon": "./icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "files": [
+    "packages/**",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/**",
+    "icon.svg",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE",
+    ".env.example",
+    "client.js"
+  ],
+  "scripts": {
+    "build": "pnpm --filter @dsh-gateway/shared build && pnpm --filter @dsh-gateway/core build && pnpm --filter @dsh-gateway/dsh-adapter build && pnpm --filter @dsh-gateway/dsh-plugin-entry build",
+    "typecheck": "pnpm --filter @dsh-gateway/shared typecheck && pnpm --filter @dsh-gateway/core typecheck && pnpm --filter @dsh-gateway/dsh-adapter typecheck && pnpm --filter @dsh-gateway/dsh-plugin-entry typecheck",
+    "test": "pnpm --filter @dsh-gateway/shared test && pnpm --filter @dsh-gateway/core test && pnpm --filter @dsh-gateway/dsh-adapter test && pnpm --filter @dsh-gateway/dsh-plugin-entry test",
+    "dev:gateway": "pnpm --filter @dsh-gateway/core dev",
+    "start:gateway": "node packages/gateway-core/dist/index.js",
+    "prepare": "pnpm build",
+    "prepack": "pnpm build",
+    "verify:bundle": "node scripts/verify-bundle.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "fastify": "^5.3.3",
+    "dotenv": "^16.6.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/schvinkk/dsh-xiaokai-token-bank.git"
+  },
+  "bugs": {
+    "url": "https://github.com/schvinkk/dsh-xiaokai-token-bank/issues"
+  },
+  "homepage": "https://github.com/schvinkk/dsh-xiaokai-token-bank#readme",
+  "bin": {
+    "dsh-xiaokai-token-bank": "packages/gateway-core/dist/index.js"
+  }
+}

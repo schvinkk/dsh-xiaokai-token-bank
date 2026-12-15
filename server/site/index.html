@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 中转站</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app">
+<header>
+<div class="logo">AI 中转站</div>
+<span class="badge" id="upstreamBadge">上游检测中…</span>
+<div style="margin-left:auto; font-size:12px; color:#6b7280;" id="userInfo">未登录</div>
+<div style="margin-left:auto; font-size:12px; color:#16a34a; font-weight:bold;" id="balanceInfo">余额：0.00 元</div>
+</header>
+
+<div class="nav">
+<button onclick="showTab('login')" id="nav-login" class="active">登录</button>
+<button onclick="showTab('register')" id="nav-register">注册</button>
+<button onclick="showTab('keys')" id="nav-keys">API Key</button>
+<button onclick="showTab('usage')" id="nav-usage">用量</button>
+<button onclick="showTab('chat')" id="nav-chat">对话</button>
+</div>
+
+<div class="tab active" id="tab-login">
+<h3>登录</h3>
+<input id="lg_user" type="text" placeholder="用户名">
+<input id="lg_pass" type="password" placeholder="密码">
+<button class="btn primary" onclick="doLogin()">登录</button>
+<div id="lg_msg" class="msg"></div>
+</div>
+
+<div class="tab" id="tab-register">
+<h3>注册</h3>
+<input id="rg_user" type="text" placeholder="用户名（3-32位）">
+<input id="rg_email" type="email" placeholder="邮箱">
+<input id="rg_pass" type="password" placeholder="密码（至少6位）">
+<button class="btn primary" onclick="doRegister()">注册</button>
+<div id="rg_msg" class="msg"></div>
+</div>
+
+<div class="tab" id="tab-keys">
+<h3>API Key 管理</h3>
+<div class="keybox" id="keyBox" style="display:none;"></div>
+<div style="margin:10px 0;">
+<button class="btn primary" onclick="fetchKey()">新建一把 Key</button>
+<button class="btn danger" onclick="logout()">退出</button>
+</div>
+<table id="keyTable"><thead><tr><th>前缀</th><th>名称</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody></tbody></table>
+<div id="keys_msg" class="msg"></div>
+</div>
+
+<div class="tab" id="tab-usage">
+<h3>最近用量</h3>
+<table id="usageTable"><thead><tr><th>时间</th><th>模型</th><th>tokens</th><th>花费(元)</th></tr></thead><tbody></tbody></table>
+</div>
+
+<div class="tab" id="tab-chat">
+<h3>对话测试</h3>
+<div style="margin-bottom:10px;">
+<button class="btn primary" onclick="doSignIn()" style="margin-right:10px;">每日签到</button>
+<span id="signinMsg" class="msg" style="display:inline;"></span>
+</div>
+<select id="chat_model"></select>
+<label style="font-size:12px;color:#6b7280;">思考强度</label>
+<select id="chat_effort">
+<option value="">默认</option>
+<option value="minimal">minimal</option>
+<option value="low">low</option>
+<option value="medium">medium</option>
+<option value="high">high</option>
+<option value="xhigh">xhigh</option>
+</select>
+<textarea id="chat_msg" rows="5" placeholder="输入你的消息..."></textarea>
+<button class="btn primary" onclick="doChat()">发送</button>
+<div id="chat_msg_out" class="msg"></div>
+<pre id="chat_res"></pre>
+<div class="msg" style="font-size:12px;color:#6b7280;">调用地址示例：<code>POST /ai/v1/chat/completions</code>，Header: <code>Authorization: Bearer <你的 API Key></code></div>
+</div>
+
+</div>
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

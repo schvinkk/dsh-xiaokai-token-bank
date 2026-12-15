@@ -1,0 +1,168 @@
+// Client half of @schvinkk/dsh-xiaokai-token-bank.
+// Renders a settings panel on the bundle's detail page.
+window.__ModuleLoader__.load({
+  id: '@schvinkk/dsh-xiaokai-token-bank',
+  factory: (require) => {
+    const React = require('react')
+    const { useEffect, useState } = React
+    const h = React.createElement
+    const NS = 'modelGateway'
+
+    const en = {
+      title: 'Model Gateway', desc: 'Use DSH models from other AI apps',
+      status: 'Status', online: 'Running', offline: 'Not reachable',
+      gateway: 'OpenAI Base URL', apiKey: 'API Key', lan: 'LAN address',
+      models: 'Available models', efforts: 'Reasoning levels',
+      copyOpenAI: 'Copy OpenAI config', copyAnthropic: 'Copy Anthropic config',
+      copied: 'Copied!', copy: 'Copy', notSet: 'Not set',
+      howto: 'Paste this into another AI app that supports custom OpenAI / Anthropic API.',
+      keyHint: 'On this computer the full key is shown and copied. On remote devices it stays masked.',
+      lanHint: 'LAN mode is on: devices on the same Wi-Fi can connect.',
+      local: 'This device (127.0.0.1)', lanOnly: 'LAN / same Wi-Fi', copyLocal: 'Copy local config', copyLan: 'Copy LAN config', refresh: 'Refresh', regen: 'Regenerate key', setKey: 'Set key manually', keySet: 'Key updated', keyFail: 'Failed to update key', usage: 'Token usage (last 7 days)', calls: 'Requests', tokens: 'Tokens', bySource: 'By source', byModel: 'By model', noUsage: 'No usage yet',
+    }
+    const zh = {
+      title: '模型网关', desc: '把 DSH 的模型提供给其它 AI 软件使用',
+      status: '状态', online: '运行中', offline: '无法连接',
+      gateway: 'OpenAI 接口地址', apiKey: 'API Key', lan: '局域网地址',
+      models: '可用模型数', efforts: '思考强度档位',
+      copyOpenAI: '复制 OpenAI 配置', copyAnthropic: '复制 Anthropic 配置',
+      copied: '已复制!', copy: '复制', notSet: '未设置',
+      howto: '把配置粘贴到支持自定义 OpenAI / Anthropic 接口的其它 AI 软件即可。',
+      keyHint: '本机可查看并复制完整 Key；局域网设备上只显示脱敏形式。',
+      lanHint: '已开启局域网模式：同一 WiFi 下的设备都能连接。',
+      local: '本机 (127.0.0.1)', lanOnly: '局域网 / 同一 WiFi', copyLocal: '复制本机配置', copyLan: '复制局域网配置', refresh: '刷新', regen: '重新生成 Key', setKey: '手动设置 Key', keySet: 'Key 已更新', keyFail: '更新 Key 失败', usage: 'Token 用量（近 7 天）', calls: '请求数', tokens: 'Token 数', bySource: '按来源', byModel: '按模型', noUsage: '暂无用量',
+    }
+
+    function GatewayPanel(props) {
+      const t = props.t || ((k) => (zh[k] || k))
+      const [info, setInfo] = useState(null)
+      const [copied, setCopied] = useState('')
+      const [usage, setUsage] = useState(null)
+
+      const load = () => {
+        const host = window.location.hostname || '127.0.0.1';
+        fetch('http://' + host + ':8787/info')
+          .then(r => r.ok ? r.json() : Promise.reject(r.status))
+          .then(setInfo)
+          .catch(() => setInfo(null))
+      }
+      const loadUsage = () => {
+        const host = window.location.hostname || '127.0.0.1';
+        fetch('http://' + host + ':8787/info/usage?days=7')
+          .then(r => r.ok ? r.json() : Promise.reject(r.status))
+          .then(setUsage)
+          .catch(() => setUsage(null))
+      }
+      useEffect(() => { load(); loadUsage(); const id = setInterval(load, 5000); const uid = setInterval(loadUsage, 30000); return () => { clearInterval(id); clearInterval(uid) } }, [])
+
+      async function copyText(text, which) {
+        try {
+          await navigator.clipboard.writeText(text)
+          setCopied(which)
+          setTimeout(() => setCopied(''), 1600)
+        } catch (e) { console.error('[model-gateway] clipboard', e) }
+      }
+
+      async function changeKey(mode) {
+        let key = null;
+        if (mode === 'set') {
+          key = window.prompt(t('setKey') + ' (>= 24 chars):', '');
+          if (key === null) return;
+        }
+        try {
+          const host = window.location.hostname || '127.0.0.1';
+          const r = await fetch('http://' + host + ':8787/info/key', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode, ...(key ? { key } : {}) }),
+          });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          setCopied('saved'); setTimeout(() => setCopied(''), 1600);
+          load();
+        } catch (e) { console.error('[model-gateway] changeKey', e); window.alert(t('keyFail')); }
+      }
+
+      const inline = { display: 'flex', gap: '12px', padding: '4px 0', lineHeight: '20px', alignItems: 'center' }
+      const btn = {
+        cursor: 'pointer', font: 'inherit', marginLeft: 'auto',
+        background: 'var(--dsw-alias-interactive-bg-hover)',
+        color: 'var(--dsw-alias-label-primary)',
+        border: '0.5px solid var(--dsw-alias-border-l4)',
+        borderRadius: 'var(--dsw-radius-md)', padding: '2px 10px',
+      }
+      const localBase = (info && info.localBaseUrl) ? info.localBaseUrl : ('http://127.0.0.1:8787/v1');
+      const lanBase = (info && info.lanBaseUrl) ? info.lanBaseUrl : ('http://' + (window.location.hostname || '127.0.0.1') + ':8787/v1');
+      const realKey = (info && info.apiKey) || '';
+      const mkCfg = (b) => JSON.stringify({ base_url: b, api_key: realKey || 'YOUR_API_KEY', model: 'deepseek-account/deepseek-flash' }, null, 2);
+      const localCfg = mkCfg(localBase);
+      const lanCfg = mkCfg(lanBase);
+
+      const rows = [
+        [t('status'), info ? t('online') : t('offline')],
+        [t('local'), localBase],
+        [t('lanOnly'), lanBase],
+        [t('apiKey'), info ? ((info.trusted && info.apiKey) ? info.apiKey : (info.maskedKey || t('notSet'))) : '—'],
+        [t('models'), info ? String(info.modelCount) : '—'],
+        [t('efforts'), info ? (info.reasoningEfforts || []).join(' / ') : '—'],
+      ]
+
+      return h('section', {
+        style: {
+          padding: '12px 16px', border: '0.5px solid var(--dsw-alias-border-l4)',
+          borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-base)',
+          color: 'var(--dsw-alias-label-primary)', fontSize: '13px',
+        },
+      },
+        h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '8px' } },
+          h('h3', { style: { margin: '0', fontSize: '15px', fontWeight: 600 } }, t('title')),
+          h('button', { type: 'button', onClick: load, style: { ...btn, marginLeft: 'auto' } }, t('refresh')),
+        ),
+        h('p', { style: { color: 'var(--dsw-alias-label-secondary)', margin: '4px 0 10px' } }, t('desc')),
+        ...rows.map(([label, value]) =>
+          h('div', { key: label, style: inline },
+            h('span', { style: { color: 'var(--dsw-alias-label-secondary)', minWidth: 110 } }, label),
+            h('span', { style: { wordBreak: 'break-all', fontFamily: 'monospace' } }, value),
+            (label === t('apiKey') && info && info.trusted && info.apiKey)
+              ? h('button', { type: 'button', onClick: () => copyText(info.apiKey, 'key'), style: btn }, copied === 'key' ? t('copied') : t('copy'))
+              : null,
+          )
+        ),
+        info && info.lanEnabled ? h('p', { style: { color: 'var(--dsw-alias-state-business-primary)', margin: '8px 0 0' } }, t('lanHint')) : null,
+        h('p', { style: { color: 'var(--dsw-alias-label-caption)', margin: '8px 0' } }, t('howto')),
+        h('p', { style: { color: 'var(--dsw-alias-label-caption)', margin: '0 0 10px' } }, t('keyHint')),
+        (info && info.trusted) ? h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' } },
+          h('button', { type: 'button', onClick: () => changeKey('regenerate'), style: btn }, t('regen')),
+          h('button', { type: 'button', onClick: () => changeKey('set'), style: btn }, t('setKey')),
+        ) : null,
+        h('div', { style: { marginTop: '12px', paddingTop: '10px', borderTop: '0.5px solid var(--dsw-alias-border-l4)' } },
+          h('h4', { style: { margin: '0 0 6px', fontSize: '13px', fontWeight: 600 } }, t('usage')),
+          usage && usage.totalRequests > 0
+            ? h('div', { style: { fontSize: '12px', lineHeight: '20px' } },
+                h('div', {}, t('calls') + ': ' + usage.totalRequests + ' | ' + t('tokens') + ': ' + usage.totalTokens),
+                h('div', {}, t('bySource') + ': ' + Object.entries(usage.bySource || {}).map(([k, v]) => k + ' ' + v.tokens).join(' / ')),
+                h('div', {}, t('byModel') + ': ' + Object.entries(usage.byModel || {}).slice(0, 5).map(([k, v]) => k.split('/').pop() + ' ' + v.tokens).join(' / ')),
+              )
+            : h('div', { style: { color: 'var(--dsw-alias-label-caption)', fontSize: '12px' } }, t('noUsage')),
+        ),
+        h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+          h('button', { type: 'button', onClick: () => copyText(localCfg, 'loc'), style: btn }, copied === 'loc' ? t('copied') : t('copyLocal')),
+          h('button', { type: 'button', onClick: () => copyText(lanCfg, 'lan'), style: btn }, copied === 'lan' ? t('copied') : t('copyLan')),
+        ),
+      )
+    }
+
+    function apply(ctx) {
+      if (ctx.effect && ctx.locale && ctx.locale.register) {
+        ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'model-gateway: locale')
+      }
+      ctx.slots.inject('plugins.bundle.config', () =>
+        ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: '@schvinkk/dsh-xiaokai-token-bank',
+          locale: NS,
+        }, GatewayPanel)
+      )
+    }
+
+    return { inject: ['slots', 'locale'], apply }
+  },
+})

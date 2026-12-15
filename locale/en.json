@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH Model Gateway",
+    "description": "Expose models available in DeepSeek Harness through local OpenAI-compatible and Anthropic-compatible APIs."
+  }
+}
