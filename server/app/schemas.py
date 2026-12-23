@@ -61,6 +61,8 @@ class ApiKeyOut(BaseModel):
 class UsageOut(DecimalOut):
     id: int
     model: str
+    alias: Optional[str] = None
+    upstream: Optional[str] = None
     endpoint: str
     prompt_tokens: int
     completion_tokens: int

@@ -31,6 +31,10 @@ cp .env.example .env    # 填 DATABASE_URL 与各上游 API Key
 | `API_PREFIX` | 所有 API 的路径前缀 | `/ai` |
 | `CORS_ORIGINS` | 允许的来源，`*` 或逗号分隔 | `*` |
 | `NVIDIA_API_KEY` | NVIDIA 开放平台 Key | 空 |
+| `AMD_API_KEY` | AMD Radeon Cloud Token Factory Key（`rc-` 开头） | 空 |
+| `AMD_MODELS` | AMD 上游白名单模型（实测可用 11 个） | 见 config.py |
+| `FILTER_SYNCED_TO_ALIASES` | 只展示别名引用 + dsh + 白名单上游；false = 全量 | `true` |
+| `MODEL_ALLOWLIST` | 额外筛选名单（逗号分隔，`*` 通配） | 空 |
 | `DSH_BASE_URL` / `DSH_API_KEY` | 本机 dsh-model-gateway 网关 | `http://127.0.0.1:8787/v1` |
 | `DEEPSEEK_API_KEY` / `ZHIPU_API_KEY` / `QWEN_API_KEY` | 官方 Key | 空 |
 | `EXTRA_UPSTREAMS` | JSON 数组，追加自定义上游 | 空 |

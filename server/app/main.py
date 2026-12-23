@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -16,9 +18,9 @@ from app.auth import (
     verify_api_key,
 )
 from app.config import BRAND, settings
-from app.credits import deduct_balance, get_user_balance, signin
+from app.credits import get_user_balance, signin
 from app.database import SessionLocal, get_db, init_db
-from app.models import ApiKey, UsageLog, User
+from app.models import ApiKey, SignInLog, UsageLog, User
 from app.proxy import proxy_chat_completions
 from app.probe import probe_aliases, probe_results, usable_aliases
 from app.ratelimit import configure as configure_ratelimit
@@ -39,6 +41,8 @@ from app.upstreams import (
     alias_table,
     effective_target,
     enabled_upstreams,
+    registry,
+    resolve_alias,
     sync_all_models,
 )
 
@@ -63,6 +67,23 @@ async def startup():
         await sync_all_models()
     if settings.PROBE_ALIASES_ON_STARTUP:
         await probe_aliases()
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    from app.proxy import client as _http_client
+
+    await _http_client.aclose()
+
+
+def require_admin(
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+):
+    """ADMIN_KEY 未配置时管理端点整体隐藏（404）。"""
+    if not settings.ADMIN_KEY:
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not x_admin_key or x_admin_key != settings.ADMIN_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden")
 
 
 def _extract_key(authorization: Optional[str], x_api_key: Optional[str]) -> str:
@@ -125,6 +146,8 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
     user = authenticate_user(db, data.username, data.password)
     if not user:
         raise HTTPException(status_code=400, detail="用户名或密码错误")
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="账号已被停用")
     key = (
         db.query(ApiKey)
         .filter(ApiKey.user_id == user.id, ApiKey.is_active == True)  # noqa: E712
@@ -341,9 +364,22 @@ async def list_models():
 
     if settings.AUTO_SYNC_MODELS:
         synced = await sync_all_models()
+        # 筛选：默认只展示「别名引用到的模型 + 自有 dsh + 白名单静态上游」，
+        # 不把上游全量目录搬上前台（用户点了用不了的模型更糟）。
+        # FILTER_SYNCED_TO_ALIASES=false 可恢复全量展示。
+        referenced = set()
+        for _alias, target in settings.aliases.items():
+            _prov, _mid = resolve_alias(_alias)
+            if _mid:
+                referenced.add(_mid)
         for up_name, ids in synced.items():
+            up = registry.get(up_name)
+            static = bool(up and getattr(up, "models_static", False))
             for mid in ids:
                 if mid in seen:
+                    continue
+                if (settings.FILTER_SYNCED_TO_ALIASES and up_name != "dsh"
+                        and not static and mid not in referenced):
                     continue
                 seen.add(mid)
                 models.append(
@@ -395,6 +431,130 @@ def health():
 
 
 app.include_router(router)
+
+
+# ---------------- admin ----------------
+
+
+admin_router = APIRouter(prefix=f"{settings.API_PREFIX}/admin", dependencies=[Depends(require_admin)])
+
+
+@admin_router.get("/stats")
+def admin_stats(db: Session = Depends(get_db)):
+    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    users = db.query(func.count(User.id)).scalar() or 0
+    active_keys = (
+        db.query(func.count(ApiKey.id)).filter(ApiKey.is_active == True).scalar()  # noqa: E712
+        or 0
+    )
+    today_calls, today_cost = (
+        db.query(func.count(UsageLog.id), func.coalesce(func.sum(UsageLog.cost), 0))
+        .filter(UsageLog.created_at >= today)
+        .first()
+    )
+    signin_today = (
+        db.query(func.count(SignInLog.id)).filter(SignInLog.created_at >= today).scalar()
+        or 0
+    )
+    top_models = (
+        db.query(UsageLog.alias, func.count(UsageLog.id).label("calls"))
+        .filter(UsageLog.created_at >= today)
+        .group_by(UsageLog.alias)
+        .order_by(func.count(UsageLog.id).desc())
+        .limit(10)
+        .all()
+    )
+    return {
+        "users": users,
+        "active_keys": active_keys,
+        "today": {
+            "calls": today_calls or 0,
+            "cost": float(today_cost or 0),
+            "signins": signin_today,
+        },
+        "top_models_today": [{"alias": a or "(raw)", "calls": c} for a, c in top_models],
+    }
+
+
+@admin_router.get("/users")
+def admin_users(
+    db: Session = Depends(get_db), limit: int = 50, offset: int = 0
+):
+    rows = (
+        db.query(User)
+        .order_by(User.id.desc())
+        .offset(max(offset, 0))
+        .limit(min(limit, 200))
+        .all()
+    )
+    return [
+        {
+            "id": u.id,
+            "username": u.username,
+            "email": u.email,
+            "balance": float(u.balance),
+            "is_active": u.is_active,
+            "created_at": u.created_at.isoformat() if u.created_at else None,
+        }
+        for u in rows
+    ]
+
+
+@admin_router.post("/users/{user_id}/balance")
+def admin_adjust_balance(
+    user_id: int, data: dict, db: Session = Depends(get_db)
+):
+    """调整余额：body {"delta": 5} 加 5 元，负数扣减。"""
+    try:
+        delta = Decimal(str(data.get("delta")))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="delta 必须是数字")
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.balance = Decimal(str(user.balance)) + delta
+    db.commit()
+    return {"id": user.id, "balance": float(user.balance)}
+
+
+@admin_router.post("/users/{user_id}/status")
+def admin_set_status(user_id: int, data: dict, db: Session = Depends(get_db)):
+    """停用/启用账号：body {"is_active": false}。停用后登录与推理全部拒绝。"""
+    is_active = bool(data.get("is_active", True))
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.is_active = is_active
+    db.commit()
+    return {"id": user.id, "is_active": user.is_active}
+
+
+@admin_router.get("/usage")
+def admin_usage(db: Session = Depends(get_db), limit: int = 100):
+    rows = (
+        db.query(UsageLog)
+        .order_by(UsageLog.id.desc())
+        .limit(min(limit, 500))
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "user_id": r.user_id,
+            "alias": r.alias,
+            "model": r.model,
+            "upstream": r.upstream,
+            "prompt_tokens": r.prompt_tokens,
+            "completion_tokens": r.completion_tokens,
+            "cost": float(r.cost),
+            "ip_address": r.ip_address,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+app.include_router(admin_router)
 
 # 静态站点板块
 app.mount("/site", StaticFiles(directory="site", html=True), name="site")

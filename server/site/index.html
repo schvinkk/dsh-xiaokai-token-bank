@@ -1,85 +1,361 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="AI 中转站：OpenAI 兼容接口，按 Token 计费，注册送额度，每日签到领额度。">
 <title>AI 中转站</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ctext x='16' y='22' font-size='16' text-anchor='middle' fill='white'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/style.css">
+<script>try{document.documentElement.setAttribute("data-theme",localStorage.getItem("xkb_theme")||"dark")}catch(e){}</script>
 </head>
-<body>
-<div class="app">
-<header>
-<div class="logo">AI 中转站</div>
-<span class="badge" id="upstreamBadge">上游检测中…</span>
-<div style="margin-left:auto; font-size:12px; color:#6b7280;" id="userInfo">未登录</div>
-<div style="margin-left:auto; font-size:12px; color:#16a34a; font-weight:bold;" id="balanceInfo">余额：0.00 元</div>
-</header>
+<body class="logged-out">
+<a class="skip-link" href="#content">跳到主要内容</a>
+<div class="app" id="app">
 
-<div class="nav">
-<button onclick="showTab('login')" id="nav-login" class="active">登录</button>
-<button onclick="showTab('register')" id="nav-register">注册</button>
-<button onclick="showTab('keys')" id="nav-keys">API Key</button>
-<button onclick="showTab('usage')" id="nav-usage">用量</button>
-<button onclick="showTab('chat')" id="nav-chat">对话</button>
+  <aside class="rail" id="rail">
+    <div class="rail-head">
+      <div class="logo" aria-hidden="true">✦</div>
+      <div class="brand">
+        <b>AI 中转站</b>
+        <span id="brandSub">OpenAI 兼容 · Token 计费</span>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav" aria-label="主导航">
+      <button type="button" data-view="overview" class="active"><span class="ni" aria-hidden="true">🏠</span>总览</button>
+      <button type="button" data-view="chat" class="only-logged-in"><span class="ni" aria-hidden="true">💬</span>在线对话</button>
+      <button type="button" data-view="keys" class="only-logged-in"><span class="ni" aria-hidden="true">🔑</span>API Key</button>
+      <button type="button" data-view="usage" class="only-logged-in"><span class="ni" aria-hidden="true">📊</span>用量统计</button>
+      <button type="button" data-view="docs"><span class="ni" aria-hidden="true">📘</span>接入文档</button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="status-chip" id="statusChip" title="上游服务状态">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">检测上游中…</span>
+      </div>
+
+      <div class="card only-logged-in" id="userCard" style="padding:13px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div class="avatar" id="userAvatar">?</div>
+          <div style="min-width:0;flex:1">
+            <div style="font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="userName">未登录</div>
+            <div style="font-size:12px;color:var(--ok);font-weight:750" id="userBalance">余额 0.00 元</div>
+          </div>
+        </div>
+        <button type="button" class="btn sm primary" id="signinBtn" style="width:100%;margin-top:10px">📅 每日签到</button>
+        <div class="msg" id="signinMsg" role="status"></div>
+        <button type="button" class="btn sm danger" id="logoutBtn" style="width:100%;margin-top:8px">退出登录</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="scrim" id="scrim"></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="hamburger" id="hamburger" aria-label="打开菜单">☰</button>
+      <div class="top-title">
+        <b id="viewTitle">总览</b>
+        <span id="viewSub">注册即用 · 按量计费 · 每日签到送额度</span>
+      </div>
+      <div class="top-right">
+        <div class="balance-pill only-logged-in">余额 <b id="balanceInfo">0.00</b>&nbsp;元</div>
+        <button type="button" class="btn sm ghost" id="themeBtn" title="切换深浅主题">🌙</button>
+        <a class="btn sm" href="/static/panel.html" id="consoleLink">完整控制台</a>
+      </div>
+    </header>
+
+    <main id="content">
+
+      <!-- ============ 总览 ============ -->
+      <section class="view active" id="view-overview">
+        <div class="page">
+          <div class="hero">
+            <div class="hero-copy">
+              <span class="eyebrow"><span class="dot ok" id="heroDot"></span><span id="heroStatus">服务在线</span></span>
+              <h1>一个地址，<br>接入 <span class="grad-text">全部模型</span></h1>
+              <p class="lede">OpenAI 兼容的中转接口。注册送额度，每日签到继续领；按 Token 精确计费，用量每一笔可查。</p>
+              <div class="hero-actions">
+                <button type="button" class="btn primary" id="heroRegister">注册领额度</button>
+                <button type="button" class="btn ghost only-logged-out" id="heroLogin">已有账号，登录</button>
+                <button type="button" class="btn primary only-logged-in" id="heroChat">进入对话</button>
+              </div>
+              <div class="stats">
+                <div class="stat"><b id="statModels">--</b><small>可用模型</small></div>
+                <div class="stat"><b id="statPrice">--</b><small>计费 元/千Token（入/出）</small></div>
+                <div class="stat"><b id="statSignin">--</b><small>每日签到额度（元）</small></div>
+              </div>
+            </div>
+
+            <div class="auth-card only-logged-out" id="authCard">
+              <h2 id="authTitle">登录</h2>
+              <p class="auth-sub" id="authSub">登录后创建 API Key，即可接入客户端</p>
+
+              <div class="tabs" role="tablist">
+                <button type="button" id="authTabLogin" class="on" role="tab">登录</button>
+                <button type="button" id="authTabRegister" role="tab">注册</button>
+              </div>
+
+              <form class="form" id="loginForm" autocomplete="on">
+                <div class="field">
+                  <label for="lgUser">用户名</label>
+                  <input class="input" id="lgUser" type="text" placeholder="用户名" autocomplete="username" required>
+                </div>
+                <div class="field">
+                  <label for="lgPass">密码</label>
+                  <input class="input" id="lgPass" type="password" placeholder="密码" autocomplete="current-password" required>
+                </div>
+                <button type="submit" class="btn primary" id="loginBtn">登 录</button>
+                <div class="msg" id="lgMsg" role="status"></div>
+              </form>
+
+              <form class="form" id="registerForm" hidden autocomplete="on">
+                <div class="field">
+                  <label for="rgUser">用户名</label>
+                  <input class="input" id="rgUser" type="text" placeholder="3-32 位" autocomplete="username" required>
+                </div>
+                <div class="field">
+                  <label for="rgEmail">邮箱</label>
+                  <input class="input" id="rgEmail" type="email" placeholder="用于找回账号" autocomplete="email" required>
+                </div>
+                <div class="field">
+                  <label for="rgPass">密码</label>
+                  <input class="input" id="rgPass" type="password" placeholder="至少 6 位" autocomplete="new-password" required>
+                </div>
+                <label class="terms">
+                  <input type="checkbox" id="rgTerms" required>
+                  <span id="termsText">我已阅读并同意：仅供学习参考与个人测试，禁止盈利性、商业性或转售使用</span>
+                </label>
+                <button type="submit" class="btn primary" id="registerBtn">注册并领取额度</button>
+                <div class="msg" id="rgMsg" role="status"></div>
+              </form>
+            </div>
+
+            <div class="card only-logged-in" id="welcomeCard">
+              <h2 style="margin:0 0 8px;font-size:21px">欢迎回来，<span id="welcomeName"></span></h2>
+              <p style="margin:0 0 16px">从这里可以在线对话、管理 API Key、查看每一笔用量。</p>
+              <div class="btn-row">
+                <button type="button" class="btn primary" data-goto="chat">💬 在线对话</button>
+                <button type="button" class="btn" data-goto="keys">🔑 管理 Key</button>
+                <button type="button" class="btn" data-goto="usage">📊 查看用量</button>
+              </div>
+              <div class="grid-2" style="margin-top:18px">
+                <div class="card" style="margin:0">
+                  <h3>当前余额</h3>
+                  <p style="font-size:26px;font-weight:850;color:var(--ok)" id="welcomeBalance">0.00 元</p>
+                </div>
+                <div class="card" style="margin:0">
+                  <h3>我的 Key</h3>
+                  <p id="welcomeKeys">加载中…</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <section class="section">
+            <div class="section-head">
+              <h2>为什么用中转站</h2>
+              <p class="section-sub">不用自己找渠道、不用绑卡，一个 Key 走 OpenAI 协议。</p>
+            </div>
+            <div class="features">
+              <div class="feature">
+                <div class="fi" aria-hidden="true">🔌</div>
+                <b>OpenAI 兼容</b>
+                <span>Base URL 换成本站地址，SDK、Cherry Studio、ChatBox、Claude Code 直接接。</span>
+              </div>
+              <div class="feature">
+                <div class="fi" aria-hidden="true">💰</div>
+                <b>按 Token 计费</b>
+                <span>输入输出分开计价，每次调用的模型、上游、Token、花费全部入账可查。</span>
+              </div>
+              <div class="feature">
+                <div class="fi" aria-hidden="true">📅</div>
+                <b>签到送额度</b>
+                <span>注册即送启动额度，之后每天签到继续领，轻度使用基本零成本。</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="section">
+            <div class="section-head">
+              <h2>三步接入</h2>
+              <p class="section-sub">从注册到跑通第一条请求，两分钟。</p>
+            </div>
+            <div class="features">
+              <div class="feature">
+                <div class="fi" aria-hidden="true">1️⃣</div>
+                <b>注册账号</b>
+                <span>右侧表单注册，自动登录并领取新人额度。</span>
+              </div>
+              <div class="feature">
+                <div class="fi" aria-hidden="true">2️⃣</div>
+                <b>创建 API Key</b>
+                <span>进「API Key」页新建一把，明文只显示一次，立刻复制保存。</span>
+              </div>
+              <div class="feature">
+                <div class="fi" aria-hidden="true">3️⃣</div>
+                <b>发起调用</b>
+                <span>把 Base URL 与 Key 填进客户端，或按「接入文档」用 curl 直接测。</span>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ============ 在线对话 ============ -->
+      <section class="view" id="view-chat">
+        <div class="page">
+          <div class="chat-card">
+            <div class="chat-head">
+              <div>
+                <h3>在线对话</h3>
+                <span>流式输出 · 上下文保存在本机</span>
+              </div>
+              <div class="chat-head-actions">
+                <button type="button" class="btn sm ghost" id="chatClear">清空对话</button>
+              </div>
+            </div>
+            <div class="chat-body" id="chatBody" role="log" aria-live="polite"></div>
+            <div class="composer">
+              <div class="composer-main">
+                <div class="composer-controls">
+                  <select id="chatModel" aria-label="模型"></select>
+                  <select id="chatEffort" aria-label="思考强度">
+                    <option value="">思考：默认</option>
+                    <option value="minimal">minimal</option>
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                    <option value="xhigh">xhigh</option>
+                  </select>
+                </div>
+                <textarea id="chatInput" rows="1" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"></textarea>
+                <div class="hint" id="chatHint">未登录，登录后即可对话</div>
+              </div>
+              <button type="button" class="btn primary" id="chatSend" style="min-width:84px;height:46px">发送</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ API Key ============ -->
+      <section class="view" id="view-keys">
+        <div class="page">
+          <div class="grid-2">
+            <div class="card">
+              <h3>当前使用的 Key</h3>
+              <p style="margin-bottom:12px">登录 / 新建时返回的明文只在当时显示一次，服务端只存哈希。</p>
+              <div class="keybox"><span class="kk" id="curKey">尚未登录</span><button type="button" class="btn sm" id="copyKey">复制</button></div>
+            </div>
+            <div class="card">
+              <h3>客户端接入</h3>
+              <p style="margin-bottom:12px">任何 OpenAI 兼容客户端按下面填：</p>
+              <pre class="code" id="clientSnippet">加载中…</pre>
+            </div>
+          </div>
+
+          <div class="card section">
+            <h3>新建 Key</h3>
+            <div class="btn-row" style="margin-bottom:12px">
+              <input class="input" id="newKeyName" placeholder="名称（可选，如 chatbox）" style="max-width:260px">
+              <input class="input" id="newKeyDays" type="number" min="1" placeholder="有效天数（可选）" style="max-width:170px">
+              <button type="button" class="btn primary" id="newKeyBtn">新建一把 Key</button>
+            </div>
+            <div id="newKeyBox"></div>
+          </div>
+
+          <div class="card">
+            <h3>我的全部 Key</h3>
+            <div class="tbl-wrap" style="margin-top:10px">
+              <div class="tbl-scroll">
+                <table class="tbl">
+                  <thead><tr><th>前缀</th><th>名称</th><th>状态</th><th>创建时间</th><th>过期时间</th><th></th></tr></thead>
+                  <tbody id="keyRows"></tbody>
+                </table>
+              </div>
+              <div class="empty" id="keyEmpty" hidden><b>还没有 Key</b>上面点「新建一把 Key」</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 用量 ============ -->
+      <section class="view" id="view-usage">
+        <div class="page">
+          <div class="stats" id="usageStats" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+          <div class="card section">
+            <h3>调用明细（最近 50 条）</h3>
+            <div class="tbl-wrap" style="margin-top:10px">
+              <div class="tbl-scroll">
+                <table class="tbl">
+                  <thead><tr><th>时间</th><th>模型</th><th>上游</th><th>输入</th><th>输出</th><th>花费（元）</th></tr></thead>
+                  <tbody id="usageRows"></tbody>
+                </table>
+              </div>
+              <div class="empty" id="usageEmpty" hidden><b>还没有调用记录</b>去「在线对话」聊两句，或直接调 API</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 接入文档 ============ -->
+      <section class="view" id="view-docs">
+        <div class="page">
+          <div class="card">
+            <h3>接口地址</h3>
+            <div class="keybox" style="margin-top:8px"><span class="kk" id="docsBase">…</span><button type="button" class="btn sm" id="copyBase">复制</button></div>
+            <p style="margin-top:10px">所有请求带 Header：<span class="inline-code">Authorization: Bearer sk_proxy_你的Key</span></p>
+          </div>
+
+          <div class="grid-2 section">
+            <div class="card">
+              <h3>curl 示例</h3>
+              <pre class="code" id="docsCurl">加载中…</pre>
+            </div>
+            <div class="card">
+              <h3>Python（OpenAI SDK）</h3>
+              <pre class="code" id="docsPython">加载中…</pre>
+            </div>
+          </div>
+
+          <div class="grid-2 section">
+            <div class="card">
+              <h3>可用模型</h3>
+              <p style="margin-bottom:10px">品牌别名自动路由到可用上游；上游下线会自动降级到替代模型。</p>
+              <div class="tbl-wrap">
+                <div class="tbl-scroll">
+                  <table class="tbl">
+                    <thead><tr><th>模型名</th><th>上游</th></tr></thead>
+                    <tbody id="docsModels"><tr><td colspan="2" class="mono">加载中…</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>计费与额度</h3>
+              <p id="docsPricing" style="line-height:1.9">加载中…</p>
+            </div>
+          </div>
+
+          <div class="card section">
+            <h3>服务条款</h3>
+            <p id="docsTerms">仅供学习参考与个人测试，禁止盈利性、商业性或转售使用。</p>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <footer class="site-foot">
+      AI 中转站 · OpenAI 兼容接口 · <a href="embed.html">嵌入版</a>
+    </footer>
+  </div>
 </div>
 
-<div class="tab active" id="tab-login">
-<h3>登录</h3>
-<input id="lg_user" type="text" placeholder="用户名">
-<input id="lg_pass" type="password" placeholder="密码">
-<button class="btn primary" onclick="doLogin()">登录</button>
-<div id="lg_msg" class="msg"></div>
-</div>
-
-<div class="tab" id="tab-register">
-<h3>注册</h3>
-<input id="rg_user" type="text" placeholder="用户名（3-32位）">
-<input id="rg_email" type="email" placeholder="邮箱">
-<input id="rg_pass" type="password" placeholder="密码（至少6位）">
-<button class="btn primary" onclick="doRegister()">注册</button>
-<div id="rg_msg" class="msg"></div>
-</div>
-
-<div class="tab" id="tab-keys">
-<h3>API Key 管理</h3>
-<div class="keybox" id="keyBox" style="display:none;"></div>
-<div style="margin:10px 0;">
-<button class="btn primary" onclick="fetchKey()">新建一把 Key</button>
-<button class="btn danger" onclick="logout()">退出</button>
-</div>
-<table id="keyTable"><thead><tr><th>前缀</th><th>名称</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody></tbody></table>
-<div id="keys_msg" class="msg"></div>
-</div>
-
-<div class="tab" id="tab-usage">
-<h3>最近用量</h3>
-<table id="usageTable"><thead><tr><th>时间</th><th>模型</th><th>tokens</th><th>花费(元)</th></tr></thead><tbody></tbody></table>
-</div>
-
-<div class="tab" id="tab-chat">
-<h3>对话测试</h3>
-<div style="margin-bottom:10px;">
-<button class="btn primary" onclick="doSignIn()" style="margin-right:10px;">每日签到</button>
-<span id="signinMsg" class="msg" style="display:inline;"></span>
-</div>
-<select id="chat_model"></select>
-<label style="font-size:12px;color:#6b7280;">思考强度</label>
-<select id="chat_effort">
-<option value="">默认</option>
-<option value="minimal">minimal</option>
-<option value="low">low</option>
-<option value="medium">medium</option>
-<option value="high">high</option>
-<option value="xhigh">xhigh</option>
-</select>
-<textarea id="chat_msg" rows="5" placeholder="输入你的消息..."></textarea>
-<button class="btn primary" onclick="doChat()">发送</button>
-<div id="chat_msg_out" class="msg"></div>
-<pre id="chat_res"></pre>
-<div class="msg" style="font-size:12px;color:#6b7280;">调用地址示例：<code>POST /ai/v1/chat/completions</code>，Header: <code>Authorization: Bearer <你的 API Key></code></div>
-</div>
-
-</div>
+<div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 <script src="js/config.js"></script>
 <script src="js/app.js"></script>
 </body>

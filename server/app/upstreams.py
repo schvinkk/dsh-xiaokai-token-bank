@@ -21,6 +21,7 @@ class Upstream:
     price_out: float = 0.0   # 元 / 1K tokens
     models: List[str] = field(default_factory=list)
     models_fetched_at: float = 0.0
+    models_static: bool = False  # True = models 是人工验证的白名单，不做联网全量同步
     last_error: str = ""
 
     def endpoint(self, path: str) -> str:
@@ -102,6 +103,23 @@ def _build_registry() -> Dict[str, Upstream]:
             supports_stream_usage=settings.QWEN_SUPPORTS_STREAM_USAGE,
             price_in=settings.DEFAULT_PRICE_IN,
             price_out=settings.DEFAULT_PRICE_OUT,
+        )
+    )
+
+    add(
+        Upstream(
+            name="amd",
+            base_url=settings.AMD_BASE_URL,
+            api_key=settings.AMD_API_KEY,
+            enabled=settings.AMD_ENABLED,
+            supports_reasoning=settings.AMD_SUPPORTS_REASONING,
+            supports_stream_usage=settings.AMD_SUPPORTS_STREAM_USAGE,
+            price_in=settings.DEFAULT_PRICE_IN,
+            price_out=settings.DEFAULT_PRICE_OUT,
+            # 白名单实测模型：跳过全量同步，直接用这份验证过的清单
+            models=[m.strip() for m in settings.AMD_MODELS.split(",") if m.strip()],
+            models_fetched_at=1.0,
+            models_static=True,
         )
     )
 
@@ -259,6 +277,23 @@ def candidate_upstreams(provider: Optional[str]) -> List[Upstream]:
     return ordered
 
 
+def _allowlist():
+    """模型筛选名单（逗号分隔，支持 * 通配）；空 = 不过滤。"""
+    import fnmatch
+    raw = (getattr(settings, "MODEL_ALLOWLIST", "") or "").strip()
+    if not raw:
+        return None
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
+def _in_allowlist(mid: str) -> bool:
+    import fnmatch
+    pats = _allowlist()
+    if pats is None:
+        return True
+    return any(fnmatch.fnmatch(mid, p) for p in pats)
+
+
 async def fetch_models(upstream: Upstream) -> List[str]:
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
@@ -272,7 +307,7 @@ async def fetch_models(upstream: Upstream) -> List[str]:
             ids = []
             for m in data.get("data", []) or []:
                 mid = m.get("id")
-                if mid:
+                if mid and _in_allowlist(mid):
                     ids.append(mid)
             upstream.models = ids
             upstream.last_error = ""
@@ -286,6 +321,10 @@ async def sync_all_models() -> Dict[str, List[str]]:
     result: Dict[str, List[str]] = {}
     for up in enabled_upstreams():
         if not up.api_key and up.name != "dsh":
+            continue
+        # 人工验证白名单的上游不做联网全量同步
+        if up.models_static:
+            result[up.name] = list(up.models)
             continue
         result[up.name] = await fetch_models(up)
     return result

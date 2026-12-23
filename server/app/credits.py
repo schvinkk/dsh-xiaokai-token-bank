@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -19,24 +20,28 @@ def get_user_balance(db: Session, user_id: int) -> Decimal:
 
 
 def add_balance(db: Session, user_id: int, amount) -> Decimal:
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        return Decimal("0")
-    user.balance = _dec(user.balance) + _dec(amount)
+    db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(balance=User.balance + _dec(amount))
+    )
     db.commit()
-    db.refresh(user)
-    return _dec(user.balance)
+    user = db.query(User).filter(User.id == user_id).first()
+    return _dec(user.balance) if user else Decimal("0")
 
 
 def deduct_balance(db: Session, user_id: int, amount) -> bool:
-    """原子扣费：余额不足返回 False，不改动余额。"""
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        return False
+    """原子扣费：单条 UPDATE 带 balance >= amount 条件，
+    并发请求下余额不足只会有一边成功，不会超扣。"""
     cost = _dec(amount)
-    if _dec(user.balance) < cost:
+    result = db.execute(
+        update(User)
+        .where(User.id == user_id, User.balance >= cost)
+        .values(balance=User.balance - cost)
+    )
+    if result.rowcount == 0:
+        db.rollback()
         return False
-    user.balance = _dec(user.balance) - cost
     db.commit()
     return True
 

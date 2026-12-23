@@ -32,6 +32,29 @@ def get_db():
 
 
 def init_db():
-    # Postgres（Supabase）下表结构由 migration 管理；SQLite 下自动建表
+    # Postgres（Supabase）下表结构由 migration 管理；SQLite 下自动建表 + 补列
     if settings.DATABASE_URL.startswith("sqlite"):
         Base.metadata.create_all(bind=engine)
+        _ensure_sqlite_columns()
+
+
+# create_all 不会给已存在的表加新列，这里补齐增量列
+_SQLITE_EXTRA_COLUMNS = {
+    "llm_usage_logs": {
+        "alias": "TEXT NOT NULL DEFAULT ''",
+        "upstream": "TEXT NOT NULL DEFAULT ''",
+    },
+}
+
+
+def _ensure_sqlite_columns():
+    with engine.connect() as conn:
+        for table, columns in _SQLITE_EXTRA_COLUMNS.items():
+            try:
+                existing = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            except Exception:
+                continue
+            for col, ddl in columns.items():
+                if col not in existing:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+        conn.commit()

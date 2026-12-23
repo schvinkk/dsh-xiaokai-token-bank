@@ -16,6 +16,11 @@ BUILTIN_ALIASES: Dict[str, str] = {
     f"{BRAND}-gpt-5-mini": "nvidia@nvidia/nemotron-3.5-lightning-30b-a3b",
     f"{BRAND}-gpt-5-nano": "nvidia@nvidia/nemotron-3.5-bolt-e4b",
     f"{BRAND}-o3": "nvidia@nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    # ---- AMD Token Factory 系（实测可用白名单里的）----
+    f"{BRAND}-deepseek-flash": "amd@DeepSeek-V4.1-Flash",
+    f"{BRAND}-glm-flash": "amd@GLM-5.3-Flash",
+    f"{BRAND}-qwen-flash": "amd@Qwen3.8-Flash-Next",
+    f"{BRAND}-minicpm-v": "amd@MiniCPM-V-4.7-35B-A3B",
     # ---- Anthropic 系 ----
     f"{BRAND}-claude-opus-4-5": "nvidia@moonshotai/kimi-k3.1-pro",
     f"{BRAND}-claude-sonnet-4-5": "nvidia@nvidia/nemotron-3-ultra-550b-a55b",
@@ -68,9 +73,10 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "*"
     AUTO_SYNC_MODELS: bool = True
 
-    # ---- 上游 1：NVIDIA（第三方 API，Key 已由用户提供）----
+    # ---- 上游 1：NVIDIA（第三方 API，Key 从环境注入）----
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
-    NVIDIA_API_KEY: str = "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"
+    # Secrets must come from the environment (or .env), never from source control.
+    NVIDIA_API_KEY: str = ""
     NVIDIA_ENABLED: bool = True
     NVIDIA_SUPPORTS_REASONING: bool = False
     NVIDIA_SUPPORTS_STREAM_USAGE: bool = True
@@ -95,6 +101,26 @@ class Settings(BaseSettings):
     ZHIPU_ENABLED: bool = True
     ZHIPU_SUPPORTS_REASONING: bool = False
     ZHIPU_SUPPORTS_STREAM_USAGE: bool = True
+
+    # ---- 上游 6：AMD Radeon Cloud Token Factory（rc- Key，OpenAI 兼容）----
+    AMD_BASE_URL: str = "https://developer.amd.com.cn/radeon/api/v1"
+    AMD_API_KEY: str = ""
+    AMD_ENABLED: bool = True
+    AMD_SUPPORTS_REASONING: bool = False
+    AMD_SUPPORTS_STREAM_USAGE: bool = True
+    # 2026-12-22 实测可用的聊天模型白名单（Key 能调的全部 16 个里筛出来的）：
+    # 剔除路由/辅助模型（Clef、d3、d3-flash，非聊天）、嵌入模型（Qwen3-Embedding-8B）、
+    # 超时的 Gemma-4-31B-IT。用户要求：不要全上，只上有用的可以用的。
+    AMD_MODELS: str = (
+        "DeepSeek-V4.1-Flash,DeepSeek-V4-Flash,GLM-5.3-Flash,Hy4-flash,"
+        "MiMo-V2.6-Flash,MiniCPM5-2B,MiniCPM-V-4.7-1B,MiniCPM-V-4.7-35B-A3B,"
+        "Qwen3.8-27B,Qwen3.8-Flash-Next,Qwen4-35B-A3B"
+    )
+    # 模型筛选：非空时，同步到的上游模型只保留在名单里的（逗号分隔，支持 * 通配）；
+    # 空 = 不过滤。用于控制前台模型列表只出现「有用的可以用的」。
+    MODEL_ALLOWLIST: str = ""
+    # 默认筛选：只展示别名引用到的模型 + 自有 dsh + 白名单静态上游；false = 全量展示
+    FILTER_SYNCED_TO_ALIASES: bool = True
 
     # ---- 上游 5：阿里千问 DashScope ----
     QWEN_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -129,9 +155,17 @@ class Settings(BaseSettings):
 
     # ---- 限流 ----
     # 每个 API Key 每分钟最多请求数，0 = 不限
-    RATE_LIMIT_PER_MIN: int = 0
+    RATE_LIMIT_PER_MIN: int = 30
     # 单用户并发请求上限，0 = 不限
-    MAX_CONCURRENT_PER_USER: int = 0
+    MAX_CONCURRENT_PER_USER: int = 3
+
+    # ---- 上游请求 ----
+    # 转发到上游的总超时（秒），长生成场景可调大
+    UPSTREAM_TIMEOUT_SECONDS: float = 180.0
+
+    # ---- 管理接口 ----
+    # 为空则管理端点全部隐藏；非空时用 X-Admin-Key 头访问 /admin/*
+    ADMIN_KEY: str = ""
 
     # ---- 计费 ----
     DEFAULT_PRICE_IN: float = 0.002   # 元 / 1K input tokens

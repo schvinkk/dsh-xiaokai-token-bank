@@ -57,6 +57,8 @@ class UsageLog(Base):
     )
     model: Mapped[str] = mapped_column(sa.String(128), nullable=False)
     endpoint: Mapped[str] = mapped_column(sa.String(128), nullable=False)
+    alias: Mapped[str] = mapped_column(sa.String(128), default="")
+    upstream: Mapped[str] = mapped_column(sa.String(64), default="")
     prompt_tokens: Mapped[int] = mapped_column(default=0)
     completion_tokens: Mapped[int] = mapped_column(default=0)
     total_tokens: Mapped[int] = mapped_column(default=0)

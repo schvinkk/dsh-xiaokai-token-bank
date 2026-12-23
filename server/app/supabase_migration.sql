@@ -30,6 +30,8 @@ create table if not exists public.llm_usage_logs (
   api_key_id bigint not null references public.llm_api_keys(id) on delete cascade,
   model text not null,
   endpoint text not null,
+  alias text not null default '',
+  upstream text not null default '',
   prompt_tokens integer not null default 0,
   completion_tokens integer not null default 0,
   total_tokens integer not null default 0,
@@ -38,6 +40,10 @@ create table if not exists public.llm_usage_logs (
   created_at timestamptz not null default now()
 );
 create index if not exists llm_usage_logs_user_idx on public.llm_usage_logs(user_id, created_at desc);
+
+-- 存量库补列（幂等）
+alter table public.llm_usage_logs add column if not exists alias text not null default '';
+alter table public.llm_usage_logs add column if not exists upstream text not null default '';
 
 create table if not exists public.llm_signin_logs (
   id bigint generated always as identity primary key,
@@ -56,13 +62,13 @@ alter table public.llm_signin_logs enable row level security;
 revoke all on public.llm_users, public.llm_api_keys, public.llm_usage_logs, public.llm_signin_logs from anon, authenticated;
 grant all on public.llm_users, public.llm_api_keys, public.llm_usage_logs, public.llm_signin_logs to service_role;
 
--- 后端专用角色（换成自己的密码）
+-- 后端专用角色（部署前务必改成自己的强密码，切勿提交真实密码）
 do $$
 begin
   if not exists (select 1 from pg_roles where rolname='llm_proxy_app') then
-    create role llm_proxy_app login password 'LlmProxy_2026_a8f3c1e9';
+    create role llm_proxy_app login password 'CHANGE_ME_BEFORE_RUNNING';
   else
-    alter role llm_proxy_app with login password 'LlmProxy_2026_a8f3c1e9';
+    alter role llm_proxy_app with login password 'CHANGE_ME_BEFORE_RUNNING';
   end if;
 end $$;
 grant usage on schema public to llm_proxy_app;
@@ -71,3 +77,44 @@ grant usage, select on all sequences in schema public to llm_proxy_app;
 alter default privileges in schema public grant select, insert, update, delete on tables to llm_proxy_app;
 alter default privileges in schema public grant usage, select on sequences to llm_proxy_app;
 alter role llm_proxy_app bypassrls;
+
+-- 原子余额操作（供 Supabase Edge Function 通过 rpc 调用，避免读-改-写竞态）
+-- security definer：以迁移执行者（表 owner）身份运行，绕过 RLS
+create or replace function public.llm_deduct_balance(p_user_id bigint, p_amount numeric)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_ok boolean;
+begin
+  update public.llm_users
+     set balance = balance - p_amount
+   where id = p_user_id
+     and is_active
+     and balance >= p_amount;
+  v_ok := found;
+  return v_ok;
+end;
+$$;
+
+create or replace function public.llm_add_balance(p_user_id bigint, p_amount numeric)
+returns numeric
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_balance numeric;
+begin
+  update public.llm_users
+     set balance = balance + p_amount
+   where id = p_user_id
+   returning balance into v_balance;
+  return v_balance;
+end;
+$$;
+
+grant execute on function public.llm_deduct_balance(bigint, numeric) to llm_proxy_app, service_role;
+grant execute on function public.llm_add_balance(bigint, numeric) to llm_proxy_app, service_role;
