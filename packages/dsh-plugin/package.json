@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "pnpm --filter @dsh-gateway/dsh-adapter build && pnpm --filter @dsh-gateway/core build && vitest run"
   },
   "dependencies": {
     "@dsh-gateway/dsh-adapter": "workspace:*",
