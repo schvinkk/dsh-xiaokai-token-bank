@@ -5,20 +5,24 @@
 ## 特性
 
 - 多上游路由：NVIDIA / DeepSeek / 智谱 / 千问 / 本机 DSH 网关，可通过 `EXTRA_UPSTREAMS` 追加
-- 品牌模型别名：27 个 `xkb-*` 名映射到各家当前旗舰/主力型号，前台不暴露第三方原始名
-- 账号体系：注册、登录、API Key 轮换、Key 列表与删除
+- 品牌模型别名：36 个 `xkb-*` 名映射到各家当前旗舰/主力型号，前台不暴露第三方原始名
+- 账号体系：注册、登录、API Key 轮换、Key 列表与删除；停用账号后登录与推理全部拒绝
 - 额度：每日签到赠送 1 元，余额 ≤ 0 直接拒绝（HTTP 402），按 token 计费
-- 用量记录：每次调用落库（模型、token 数、花费、时间）
+- 扣费原子化：单条 `UPDATE ... WHERE balance >= cost` 条件更新，多实例/并发下不会超扣成负数
+- 限流：每 Key 每分钟请求数 + 每用户并发数（流式响应在生成器结束才释放并发名额）
+- 用量记录：每次调用落库（品牌别名、上游模型、所属上游、token 数、花费、客户端 IP、时间）
+- 流式计费兜底：上游不回 usage 时按内容长度估算，避免漏计费；上游失败预扣退回
+- 管理接口：`/ai/admin/*`（统计、用户、调余额、停用、全局用量），`ADMIN_KEY` 为空时整体隐藏
 - 静态站点板块：`/site/`（含可嵌入的 `embed.html`）
 - 单文件面板：`/`（完整控制台）与 `ai-proxy-panel.html`（可嵌入主站）
 
 ## 快速开始
 
 ```bash
-python -m venv venv
-./venv/bin/pip install -r requirements.txt
+python -m venv .venv
+./.venv/bin/pip install -r requirements.txt
 cp .env.example .env    # 填 DATABASE_URL 与各上游 API Key
-./venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+./.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 打开 `http://<host>:8000/` 即是控制台。
@@ -42,6 +46,10 @@ cp .env.example .env    # 填 DATABASE_URL 与各上游 API Key
 | `DAILY_CHECKIN_AMOUNT` | 每日签到赠送额度（元） | `1.0` |
 | `DEFAULT_PRICE_IN` / `DEFAULT_PRICE_OUT` | 元 / 1K tokens | `0.002` / `0.008` |
 | `MIN_CHARGE` | 单次最低扣费 | `0.001` |
+| `RATE_LIMIT_PER_MIN` | 每 Key 每分钟请求数，0=不限 | `30` |
+| `MAX_CONCURRENT_PER_USER` | 单用户并发上限，0=不限 | `3` |
+| `UPSTREAM_TIMEOUT_SECONDS` | 转发到上游的总超时（秒） | `180` |
+| `ADMIN_KEY` | 管理接口密钥，空=隐藏 `/ai/admin/*` | 空 |
 
 ## Supabase 存储
 
@@ -96,8 +104,13 @@ SQLite 模式下表结构由 `init_db()` 自动创建；Postgres 模式由迁移
 | GET | `/v1/models` | 模型列表 |
 | GET | `/upstreams` | 上游状态 |
 | GET | `/health` | 健康检查 |
+| GET | `/admin/stats` | 运营统计（用户数、今日调用/花费/签到、热门模型） |
+| GET | `/admin/users` | 用户列表 |
+| POST | `/admin/users/{id}/balance` | 调整余额 `{"delta": 5}` |
+| POST | `/admin/users/{id}/status` | 停用/启用 `{"is_active": false}` |
+| GET | `/admin/usage` | 全局用量流水 |
 
-鉴权：`Authorization: Bearer sk_proxy_xxx` 或 `X-API-Key`。
+鉴权：`Authorization: Bearer sk_proxy_xxx` 或 `X-API-Key`；管理接口用 `X-Admin-Key: <ADMIN_KEY>`。
 
 响应头：`X-Balance-Remaining`、`X-Upstream`、`X-Upstream-Model`、`X-Cost`。
 
@@ -127,7 +140,23 @@ location /ai/ {
 <iframe src="ai-proxy-panel.html" style="width:100%;height:900px;border:0"></iframe>
 ```
 
-面板只显示 `xkb-*` 品牌模型。
+面板优先显示 `xkb-*` 品牌模型；若上游别名探测全部失败，则回退显示上游真实模型名。
+
+## 后端实现说明
+
+仓库内有两套后端，接口形状兼容，部署时只选其一：
+
+- `app/`（FastAPI，本文档默认）：密码用 bcrypt 存储，签到判重按 `created_at`，扣费走 SQLAlchemy 原子 `UPDATE`。
+- `edge/llm-proxy/index.ts`（Supabase Edge Function）：密码用 PBKDF2-SHA256（WebCrypto，格式 `pbkdf2$迭代$盐$哈希`）存入 `password_hash`，签到判重按 `created_at`（UTC 自然日），扣费/加款走 Postgres RPC `llm_deduct_balance` / `llm_add_balance`（原子，见迁移脚本）。
+
+两者都要求 `email`、都用 `password_hash` 存密码哈希、都按 `created_at` 判签到，可共用同一套表。Edge Function 部署前需配置 Secrets：
+
+```bash
+supabase secrets set DSH_UPSTREAM_KEY=<上游网关 Key>   # 必填，不再硬编码在源码
+# 可选：DSH_UPSTREAM_URL / PRICE_PER_REQUEST / CHECKIN_AMOUNT
+```
+
+并先执行 `app/supabase_migration.sql`（含 `llm_usage_logs` 的 `alias`/`upstream` 列与两个余额 RPC）。
 
 ## 部署
 

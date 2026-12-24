@@ -802,6 +802,8 @@
   setTimeout(reportHeight, 1200);
 
   /* ---------- 启动 ---------- */
+  /* 原生态嵌入：父页带 ?embed=1 时隐藏自带品牌条，让页面像主站的一部分 */
+  if (/[?&]embed=1/.test(window.location.search)) { try { document.body.classList.add("embed-mode"); } catch (e) {} }
   bindAll();
   applyAuthUI();
   loadHealth();

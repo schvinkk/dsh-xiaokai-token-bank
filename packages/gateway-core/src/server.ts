@@ -2,6 +2,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Config } from "./config.js";
 import { HttpAdapterClient } from "./adapter-client.js";
 import { authHook } from "./security/auth.js";
+import { corsOrigin } from "./cors.js";
 import { registerOpenAIRoutes } from "./routes/openai.js";
 import { registerAnthropicRoutes } from "./routes/anthropic.js";
 import { networkInterfaces } from "node:os";
@@ -47,15 +48,7 @@ export async function startGatewayServer(config: Config, options: { envPath?: st
   };
 
   app.addHook("onRequest", async (request, reply) => {
-    const origin = String(request.headers.origin ?? "");
-    let allowed = "";
-    if (origin) {
-      try {
-        const u = new URL(origin);
-        const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-        if (["127.0.0.1", "localhost", "::1"].includes(h)) allowed = origin;
-      } catch { /* invalid origin */ }
-    }
+    const allowed = corsOrigin(String(request.headers.origin ?? ""));
     if (allowed) reply.header("Access-Control-Allow-Origin", allowed);
     reply.header("Vary", "Origin");
     reply.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -65,8 +58,11 @@ export async function startGatewayServer(config: Config, options: { envPath?: st
   app.addHook("preHandler", authHook(config));
   app.get("/health", async () => ({ status: "ok" }));
   function isTrusted(req: FastifyRequest) {
+    // 只信任 loopback 客户端。无 Origin 头不等于可信——curl/脚本同样不带 Origin。
+    const ip = String(req.ip ?? "").replace(/^::ffff:/, "");
+    if (ip === "::1" || ip.startsWith("127.")) return true;
     const origin = String(req.headers.origin ?? "");
-    if (!origin) return true;
+    if (!origin) return false;
     try { const u = new URL(origin); const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, ""); return ["127.0.0.1", "localhost", "::1", "0.0.0.0"].includes(h); }
     catch { return false; }
   }

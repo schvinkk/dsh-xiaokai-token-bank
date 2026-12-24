@@ -9,6 +9,9 @@
 <script>try{document.documentElement.setAttribute("data-theme",localStorage.getItem("xkb_theme")||"dark")}catch(e){}</script>
 <style>
 body { font-size: 14px; }
+/* 原生态嵌入（?embed=1）：隐藏自带品牌条（父页已有标题），只保留功能导航 */
+body.embed-mode #embedBrandBar { display: none; }
+body.embed-mode .embed-page { padding-top: 8px; }
 .embed-bar {
   display: flex;
   align-items: center;
@@ -51,7 +54,7 @@ h1 { font-size: clamp(24px, 5vw, 32px); }
 <body class="embed logged-out">
 <div class="app embed-app" style="display:block">
 
-  <div class="embed-bar">
+  <div class="embed-bar" id="embedBrandBar">
     <div class="logo" style="width:30px;height:30px;border-radius:9px;font-size:15px" aria-hidden="true">✦</div>
     <b style="font-size:14.5px">AI 中转站</b>
     <div class="status-chip" style="padding:5px 10px;font-size:11.5px">

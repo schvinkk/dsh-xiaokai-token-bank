@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { GatewayError } from "../errors.js";
 import { formatOpenAISseData, parseOpenAI, openAIChunk, openAIMessage } from "../protocols/openai.js";
 import { recordUsage, classifySource } from "../usage.js";
+import { corsOrigin } from "../cors.js";
 export async function registerOpenAIRoutes(app: FastifyInstance, adapter: AdapterClient, visibleModels: () => Promise<any[]>, usageDir: string) {
   function logUsage(req: FastifyRequest, requestId: string, model: string, events: any[], started: number, status: "ok" | "error") {
     const u = events.find((e) => e && e.type === "usage") || {};
@@ -24,15 +25,20 @@ export async function registerOpenAIRoutes(app: FastifyInstance, adapter: Adapte
     const controller = new AbortController();
     request.raw.on("aborted", () => controller.abort());
     reply.raw.on("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
+    const started = Date.now();
     if (body.stream === true) {
       reply.hijack();
-      reply.raw.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
+      const origin = corsOrigin(String(request.headers.origin ?? ""));
+      const cors = origin ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
+      reply.raw.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no", ...cors });
+      const usageEvents: any[] = [];
       const write = (value: unknown) => { if (!controller.signal.aborted && !reply.raw.destroyed) reply.raw.write(formatOpenAISseData(value)); };
       const toolIndexes = new Map<number, number>();
       let failed = false;
       write({ id, object: "chat.completion.chunk", created: Math.floor(Date.now()/1000), model: parsed.model, choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] });
       try {
         for await (const event of adapter.generate({ ...parsed, requestId: id }, controller.signal)) {
+          if (event.type === "usage") usageEvents.push(event);
           if (event.type === "error") {
             failed = true;
             write({ error: { message: event.message, type: "server_error", code: event.code ?? "dsh_runtime_error" } });
@@ -57,11 +63,14 @@ export async function registerOpenAIRoutes(app: FastifyInstance, adapter: Adapte
           failed = true;
           write({ error: { message: error instanceof Error ? error.message : "Adapter error", type: "server_error" } });
         }
-      } finally { if (!reply.raw.destroyed) reply.raw.end(); }
+      } finally {
+        if (!reply.raw.destroyed) reply.raw.end();
+        // 流式请求也要计入用量：以前这里直接 return，统计面板里只剩非流式
+        logUsage(request, id, parsed.model, usageEvents, started, failed ? "error" : "ok");
+      }
       return;
     }
     const events: GatewayEvent[] = [];
-    const started = Date.now();
     for await (const event of adapter.generate({ ...parsed, requestId: id }, controller.signal)) { events.push(event); if (event.type === "error") throw new GatewayError(event.message, 502, event.code ?? "dsh_runtime_error"); }
     logUsage(request, id, parsed.model, events, started, "ok");
     return openAIMessage(events, parsed.model, id);
