@@ -1,5 +1,22 @@
 import { GatewayError } from "./errors.js";
-export interface Config { host: string; port: number; apiKeys: Set<string>; adapterUrl: string; adapterToken: string; hiddenModels: Set<string>; logLevel: string }
+export type UpstreamMode = "auto" | "local" | "remote";
+export interface Config {
+  host: string;
+  port: number;
+  apiKeys: Set<string>;
+  adapterUrl: string;
+  adapterToken: string;
+  hiddenModels: Set<string>;
+  logLevel: string;
+  /** 线上小K中转站 Base URL（含 /ai 前缀），账号与对话都走它。 */
+  remoteBaseUrl: string;
+  /** 用户在中转站注册/登录后拿到的 sk_proxy_ Key。 */
+  remoteApiKey: string;
+  remoteUsername: string;
+  /** auto=有远端 Key 就走线上，否则走本机 DSH；local/remote 强制。 */
+  upstreamMode: UpstreamMode;
+}
+export const DEFAULT_REMOTE_BASE_URL = "https://xiaokai-useful-box.us.ci/ai";
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKeys = new Set((env.GATEWAY_API_KEYS ?? "").split(",").map(value => value.trim()).filter(Boolean));
   const adapterToken = env.DSH_ADAPTER_TOKEN ?? "";
@@ -26,5 +43,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!loopbackHosts.has(normalizedHost) && lanAllowed && !["0.0.0.0", "::"].includes(normalizedHost) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(normalizedHost))
     throw new GatewayError("GATEWAY_HOST must be 0.0.0.0, ::, or an IPv4 address when LAN access is enabled.", 500, "unsafe_network_binding");
   if (!loopbackHosts.has(parsed.hostname.toLowerCase())) throw new GatewayError("DSH_ADAPTER_URL must point to a loopback host; the Adapter token is not sent over remote HTTP.", 500, "unsafe_adapter_url");
-  return { host, port, apiKeys, adapterUrl, adapterToken, hiddenModels: new Set((env.HIDDEN_MODELS ?? "").split(",").map(value => value.trim()).filter(Boolean)), logLevel: env.LOG_LEVEL ?? "info" };
+  const remoteBaseUrl = (env.REMOTE_BASE_URL ?? DEFAULT_REMOTE_BASE_URL).trim().replace(/\/+$/, "");
+  let remoteUrl: URL;
+  try { remoteUrl = new URL(remoteBaseUrl); } catch { throw new GatewayError("REMOTE_BASE_URL must be a valid absolute URL.", 500, "invalid_configuration"); }
+  if (remoteUrl.protocol !== "https:" && remoteUrl.protocol !== "http:") throw new GatewayError("REMOTE_BASE_URL must use http or https.", 500, "invalid_configuration");
+  const remoteApiKey = (env.REMOTE_API_KEY ?? "").trim();
+  const remoteUsername = (env.REMOTE_USERNAME ?? "").trim();
+  const upstreamModeRaw = (env.UPSTREAM_MODE ?? "auto").trim().toLowerCase();
+  const upstreamMode: UpstreamMode = upstreamModeRaw === "local" || upstreamModeRaw === "remote" ? upstreamModeRaw : "auto";
+  return {
+    host, port, apiKeys, adapterUrl, adapterToken,
+    hiddenModels: new Set((env.HIDDEN_MODELS ?? "").split(",").map(value => value.trim()).filter(Boolean)),
+    logLevel: env.LOG_LEVEL ?? "info",
+    remoteBaseUrl, remoteApiKey, remoteUsername, upstreamMode,
+  };
 }

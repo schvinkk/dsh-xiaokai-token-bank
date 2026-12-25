@@ -42,6 +42,10 @@ function ensureEnv(envPath: string): boolean {
     "DSH_ADAPTER_PORT=8788",
     "HIDDEN_MODELS=",
     "LOG_LEVEL=info",
+    "REMOTE_BASE_URL=https://xiaokai-useful-box.us.ci/ai",
+    "REMOTE_API_KEY=",
+    "REMOTE_USERNAME=",
+    "UPSTREAM_MODE=auto",
     "",
   ].join("\n");
   try {

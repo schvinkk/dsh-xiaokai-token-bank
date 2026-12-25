@@ -25,4 +25,20 @@ describe("Gateway configuration", () => {
     const config = loadConfig({ GATEWAY_API_KEYS: "g".repeat(32), DSH_ADAPTER_TOKEN: "a".repeat(32), GATEWAY_HOST: "0.0.0.0", GATEWAY_ALLOW_LAN: "true" });
     expect(config.host).toBe("0.0.0.0");
   });
+  it("defaults the relay base URL and parses remote account settings", () => {
+    const base = { GATEWAY_API_KEYS: "g".repeat(32), DSH_ADAPTER_TOKEN: "a".repeat(32) };
+    const def = loadConfig(base);
+    expect(def.remoteBaseUrl).toBe("https://xiaokai-useful-box.us.ci/ai");
+    expect(def.upstreamMode).toBe("auto");
+    expect(def.remoteApiKey).toBe("");
+    const custom = loadConfig({ ...base, REMOTE_BASE_URL: "https://example.com/ai///", REMOTE_API_KEY: "sk_proxy_x", REMOTE_USERNAME: "alice", UPSTREAM_MODE: "remote" });
+    expect(custom.remoteBaseUrl).toBe("https://example.com/ai");
+    expect(custom.remoteApiKey).toBe("sk_proxy_x");
+    expect(custom.remoteUsername).toBe("alice");
+    expect(custom.upstreamMode).toBe("remote");
+  });
+  it("rejects an invalid relay base URL", () => {
+    const base = { GATEWAY_API_KEYS: "g".repeat(32), DSH_ADAPTER_TOKEN: "a".repeat(32), REMOTE_BASE_URL: "ftp://nope" };
+    expect(() => loadConfig(base)).toThrow(/REMOTE_BASE_URL/);
+  });
 });

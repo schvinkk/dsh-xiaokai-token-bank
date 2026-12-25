@@ -12,7 +12,9 @@ function suppliedKey(request: FastifyRequest): string {
 export function authHook(config: Config) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     const publicPath = request.url.split("?")[0] ?? "";
-    if (["/health", "/info", "/info/usage", "/info/contribute"].includes(publicPath)) return;
+    const exactPublic = ["/health", "/info", "/info/usage", "/info/contribute"];
+    const isAccountPath = publicPath === "/info/account" || publicPath.startsWith("/info/account/");
+    if (exactPublic.includes(publicPath) || isAccountPath) return;
     const supplied = Buffer.from(suppliedKey(request));
     const valid = [...config.apiKeys].some(key => {
       const expected = Buffer.from(key);

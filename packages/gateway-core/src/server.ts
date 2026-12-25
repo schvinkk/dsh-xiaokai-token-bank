@@ -1,6 +1,7 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Config } from "./config.js";
 import { HttpAdapterClient } from "./adapter-client.js";
+import { RemoteRelay } from "./relay-client.js";
 import { authHook } from "./security/auth.js";
 import { corsOrigin } from "./cors.js";
 import { registerOpenAIRoutes } from "./routes/openai.js";
@@ -13,6 +14,9 @@ import { summarizeUsage, usageFilePath } from "./usage.js";
 export async function startGatewayServer(config: Config, options: { envPath?: string } = {}) {
   const app = Fastify({ logger: { level: config.logLevel }, bodyLimit: 20 * 1024 * 1024 });
   const adapter = new HttpAdapterClient(config.adapterUrl, config.adapterToken);
+  const relay = new RemoteRelay(config.remoteBaseUrl, config.remoteApiKey, config.remoteUsername);
+  /** auto：填了线上 Key 就走线上；local/remote 为强制模式。 */
+  const remoteActive = () => config.upstreamMode === "remote" || (config.upstreamMode === "auto" && Boolean(config.remoteApiKey));
   const usageDir = options.envPath ? dirname(options.envPath) : process.cwd();
   // 贡献开关：默认关闭。用户主动开启后，才把本机模型上报到公网中转站。
   const RELAY_URL = "https://kcbnsjcrhnekkltdxuhi.supabase.co/functions/v1/ai-auth";
@@ -66,15 +70,30 @@ export async function startGatewayServer(config: Config, options: { envPath?: st
     try { const u = new URL(origin); const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, ""); return ["127.0.0.1", "localhost", "::1", "0.0.0.0"].includes(h); }
     catch { return false; }
   }
-  function persistKey(envPath: string | undefined, newKey: string) {
+  function upsertEnv(envPath: string | undefined, name: string, value: string): boolean {
     if (!envPath) return false;
     try {
       let text = readFileSync(envPath, "utf8");
-      const re = /^GATEWAY_API_KEYS=.*$/m;
-      text = re.test(text) ? text.replace(re, "GATEWAY_API_KEYS=" + newKey) : text + "\nGATEWAY_API_KEYS=" + newKey + "\n";
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp("^" + escaped + "=.*$", "m");
+      if (re.test(text)) text = text.replace(re, name + "=" + value);
+      else text = text.replace(/\s*$/, "") + "\n" + name + "=" + value + "\n";
       writeFileSync(envPath, text);
       return true;
     } catch { return false; }
+  }
+  function persistKey(envPath: string | undefined, newKey: string) {
+    return upsertEnv(envPath, "GATEWAY_API_KEYS", newKey);
+  }
+  function persistRemoteAccount(apiKey: string, username: string) {
+    config.remoteApiKey = apiKey;
+    config.remoteUsername = username;
+    relay.apiKey = apiKey;
+    relay.username = username;
+    process.env.REMOTE_API_KEY = apiKey;
+    process.env.REMOTE_USERNAME = username;
+    upsertEnv(options.envPath, "REMOTE_API_KEY", apiKey);
+    upsertEnv(options.envPath, "REMOTE_USERNAME", username);
   }
   app.get("/info", async (request) => {
     const key = [...config.apiKeys][0] ?? "";
@@ -106,6 +125,11 @@ export async function startGatewayServer(config: Config, options: { envPath?: st
       contributeEnabled,
       contributeTokenSet: Boolean(contributeToken),
       relayUrl: RELAY_URL,
+      remoteBaseUrl: config.remoteBaseUrl,
+      upstreamMode: config.upstreamMode,
+      remoteActive: remoteActive(),
+      remoteConfigured: relay.configured,
+      remoteUsername: relay.username,
       reasoningEfforts: ["off", "low", "high", "max"],
     };
   });
@@ -152,13 +176,81 @@ export async function startGatewayServer(config: Config, options: { envPath?: st
     process.env.GATEWAY_API_KEYS = newKey;
     return { ok: true, key: newKey, persisted: ok, maskedKey: newKey.slice(0, 4) + "••••" + newKey.slice(-4) };
   });
+
+  // ---------------- 线上中转站账号（仅本机 loopback 可操作） ----------------
+  function relayError(reply: FastifyReply, result: { status: number; data: any }) {
+    const message = String(result.data?.detail ?? result.data?.error ?? result.data?.message ?? "中转站请求失败（HTTP " + result.status + "）");
+    return reply.code(result.status >= 400 && result.status < 600 ? result.status : 502).send({ error: message });
+  }
+
+  app.get("/info/account", async (request, reply) => {
+    if (!isTrusted(request)) return reply.code(403).send({ error: "local only" });
+    const base: Record<string, unknown> = {
+      remoteBaseUrl: config.remoteBaseUrl,
+      upstreamMode: config.upstreamMode,
+      active: remoteActive(),
+      configured: relay.configured,
+      username: relay.username || null,
+      account: null as null | Record<string, unknown>,
+    };
+    if (!relay.configured) return base;
+    const [me, balance] = await Promise.allSettled([relay.me(), relay.balance()]);
+    if (me.status === "fulfilled" && me.value.status >= 200 && me.value.status < 300) {
+      base.account = { ...(me.value.data ?? {}), balance: balance.status === "fulfilled" && balance.value.status === 200 ? balance.value.data?.balance : me.value.data?.balance };
+    } else if (me.status === "fulfilled" && me.value.status === 401) {
+      // Key 已失效：清掉本地保存，避免一直用坏 Key 转发。
+      persistRemoteAccount("", "");
+      base.configured = false;
+      base.username = null;
+    }
+    return base;
+  });
+
+  app.post<{ Body: { username?: string; email?: string; password?: string } }>("/info/account/register", async (request, reply) => {
+    if (!isTrusted(request)) return reply.code(403).send({ error: "local only" });
+    const body = request.body ?? {};
+    const username = String(body.username ?? "").trim();
+    const password = String(body.password ?? "");
+    if (username.length < 3 || password.length < 6) return reply.code(400).send({ error: "用户名至少 3 位，密码至少 6 位" });
+    const result = await relay.register({ username, password, ...(body.email ? { email: String(body.email).trim() } : {}) });
+    if (result.status < 200 || result.status >= 300 || !result.data?.api_key) return relayError(reply, result);
+    persistRemoteAccount(String(result.data.api_key), String(result.data.username ?? username));
+    return { ok: true, username: relay.username, balance: result.data.balance ?? 0, prefix: result.data.prefix ?? "" };
+  });
+
+  app.post<{ Body: { username?: string; password?: string } }>("/info/account/login", async (request, reply) => {
+    if (!isTrusted(request)) return reply.code(403).send({ error: "local only" });
+    const body = request.body ?? {};
+    const username = String(body.username ?? "").trim();
+    const password = String(body.password ?? "");
+    if (!username || !password) return reply.code(400).send({ error: "请输入用户名和密码" });
+    const result = await relay.login({ username, password });
+    if (result.status < 200 || result.status >= 300 || !result.data?.api_key) return relayError(reply, result);
+    persistRemoteAccount(String(result.data.api_key), String(result.data.username ?? username));
+    return { ok: true, username: relay.username, balance: result.data.balance ?? 0, prefix: result.data.prefix ?? "" };
+  });
+
+  app.post("/info/account/signin", async (request, reply) => {
+    if (!isTrusted(request)) return reply.code(403).send({ error: "local only" });
+    if (!relay.configured) return reply.code(401).send({ error: "尚未登录" });
+    const result = await relay.signin();
+    if (result.status < 200 || result.status >= 300) return relayError(reply, result);
+    return result.data;
+  });
+
+  app.post("/info/account/logout", async (request, reply) => {
+    if (!isTrusted(request)) return reply.code(403).send({ error: "local only" });
+    persistRemoteAccount("", "");
+    return { ok: true };
+  });
+
   app.get("/ready", async (_request, reply) => {
     const state = await adapter.health();
     if (state.status !== "connected") return reply.code(503).send({ status: "not_ready", adapter: state });
     return { status: "ready", adapter: state };
   });
   const visibleModels = async () => (await adapter.listModels()).filter(model => !config.hiddenModels.has(model.id));
-  await registerOpenAIRoutes(app, adapter, visibleModels, usageDir);
+  await registerOpenAIRoutes(app, adapter, visibleModels, usageDir, { relay, active: remoteActive });
   await registerAnthropicRoutes(app, adapter, usageDir);
   app.setErrorHandler((error: Error & { statusCode?: number; code?: string }, _request: FastifyRequest, reply: FastifyReply) => {
     const status = error.statusCode && error.statusCode >= 400 && error.statusCode <= 599 ? error.statusCode : 500;

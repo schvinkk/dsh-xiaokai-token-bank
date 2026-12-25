@@ -68,6 +68,20 @@ cp .env.example .env    # 填 DATABASE_URL 与各上游 API Key
 | `DSH_ADAPTER_URL` | Adapter 地址 | `http://127.0.0.1:8788` |
 | `DSH_ADAPTER_TOKEN` | Adapter 密钥（≥24 位，与 API Key 不同） | 首次自动生成 |
 | `HIDDEN_MODELS` | 隐藏的模型 | 空 |
+| `REMOTE_BASE_URL` | 线上中转站地址（含 `/ai`） | `https://xiaokai-useful-box.us.ci/ai` |
+| `REMOTE_API_KEY` | 中转站 `sk_proxy_` Key（面板登录后自动写入） | 空 |
+| `REMOTE_USERNAME` | 中转站用户名 | 空 |
+| `UPSTREAM_MODE` | `auto`=有 Key 走线上否则本机；`local`/`remote` 强制 | `auto` |
+
+### 中转站账号打通
+
+在 DSH 设置面板的「中转站账号」区块可直接**注册 / 登录 / 每日签到 / 退出**，与网站中转站（`xiaokai-useful-box`）共用同一套账号与额度。登录后：
+
+- `/v1/models` 与 `/v1/chat/completions` 自动转发到线上中转站（含流式 SSE、工具调用、用量计费）；
+- 退出登录或未配置 Key 时，网关回退到本机 DSH 适配器模型；
+- 账号 Key 仅保存在本机 profile 的 `.env`（`REMOTE_API_KEY`），不写入日志或仓库。
+
+> 线上中转站目前提供 OpenAI 兼容接口（`/v1/chat/completions`）；Anthropic `/v1/messages` 仍走本机 DSH 适配器。
 
 ## 公网访问
 

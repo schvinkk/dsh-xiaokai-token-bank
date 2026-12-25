@@ -5,7 +5,9 @@ import { GatewayError } from "../errors.js";
 import { formatOpenAISseData, parseOpenAI, openAIChunk, openAIMessage } from "../protocols/openai.js";
 import { recordUsage, classifySource } from "../usage.js";
 import { corsOrigin } from "../cors.js";
-export async function registerOpenAIRoutes(app: FastifyInstance, adapter: AdapterClient, visibleModels: () => Promise<any[]>, usageDir: string) {
+import type { RemoteRelay } from "../relay-client.js";
+export interface RemoteRouteContext { relay: RemoteRelay; active: () => boolean }
+export async function registerOpenAIRoutes(app: FastifyInstance, adapter: AdapterClient, visibleModels: () => Promise<any[]>, usageDir: string, remote?: RemoteRouteContext) {
   function logUsage(req: FastifyRequest, requestId: string, model: string, events: any[], started: number, status: "ok" | "error") {
     const u = events.find((e) => e && e.type === "usage") || {};
     const src = classifySource(req.headers as any, req.ip);
@@ -19,8 +21,22 @@ export async function registerOpenAIRoutes(app: FastifyInstance, adapter: Adapte
     });
   }
 
-  app.get("/v1/models", async () => ({ object: "list", reasoning_efforts: ["off", "low", "high", "max"], data: (await visibleModels()).map(model => ({ id: model.id, object: "model", created: 0, owned_by: model.provider, ...(model.displayName ? { name: model.displayName } : {}), ...(model.description ? { description: model.description } : {}), ...(model.inputModalities ? { input_modalities: model.inputModalities } : {}), ...(model.provider === "deepseek-account" || model.provider === "deepseek" ? { reasoning_efforts: ["off", "low", "high", "max"], thinking: { supported: true, min_budget_tokens: 1024, max_budget_tokens: 32768 } } : {}) })) }));
+  app.get("/v1/models", async (_request, reply) => {
+    if (remote?.active()) {
+      try {
+        const remoteModels = await remote.relay.listModels();
+        return { object: "list", data: remoteModels.map(model => ({ id: model.id, object: "model", created: 0, owned_by: model.provider, ...(model.displayName ? { name: model.displayName } : {}) })) };
+      } catch (error) {
+        // 线上不可用时回退本机模型，避免面板/客户端直接空掉。
+        reply.header("x-remote-fallback", "1");
+        app.log.warn("remote models unavailable, falling back to local adapter: " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+    return { object: "list", reasoning_efforts: ["off", "low", "high", "max"], data: (await visibleModels()).map(model => ({ id: model.id, object: "model", created: 0, owned_by: model.provider, ...(model.displayName ? { name: model.displayName } : {}), ...(model.description ? { description: model.description } : {}), ...(model.inputModalities ? { input_modalities: model.inputModalities } : {}), ...(model.provider === "deepseek-account" || model.provider === "deepseek" ? { reasoning_efforts: ["off", "low", "high", "max"], thinking: { supported: true, min_budget_tokens: 1024, max_budget_tokens: 32768 } } : {}) })) };
+  });
   app.post<{ Body: any }>("/v1/chat/completions", async (request, reply) => {
+    // 线上中转站模式：请求/响应（含 SSE）原样透传，不经过本机 DSH 事件模型。
+    if (remote?.active()) return remote.relay.forwardChat(request, reply);
     const body: any = request.body ?? {}, parsed = parseOpenAI(body), id = "chatcmpl-" + randomUUID();
     const controller = new AbortController();
     request.raw.on("aborted", () => controller.abort());
