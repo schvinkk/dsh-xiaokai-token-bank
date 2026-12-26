@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.1
+
+正式版（由 v0.2.1-alpha.7 固化，无破坏性改动）：
+
+- 设置面板「中转站账号」区块（注册 / 登录 / 每日签到 / 退出，显示用户名与余额）转正
+- 网关 `/info/account*` 本机代理接口、`sk_proxy_` Key 保存、`REMOTE_*` 配置与 `auto` 模式透传随正式版发布
+- `.gitignore` 补齐 `packages/*/lib/`
+- 测试：workspace 全部包通过（core / dsh-adapter / dsh-plugin）
+
+> v0.2.1-alpha.7 仅作预发布保留；日常安装请用 `schvinkk-dsh-xiaokai-token-bank-0.2.1.tgz`。
+
 ## v0.2.1-alpha.7
 
 打通插件与线上小K中转站账号体系（`https://xiaokai-useful-box.us.ci/ai`，Supabase Edge `ai-auth` 合同）。
