@@ -1,6 +1,6 @@
 {
   "name": "@schvinkk/dsh-xiaokai-token-bank",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": false,
   "description": "DSH 模型网关 + AI 中转站（合并版）：把 DSH 已配置模型暴露为本机/局域网/公网的 OpenAI/Anthropic 兼容 API，并内置多用户注册、API Key、余额计费、邀请码、用量统计与贡献开关。",
   "keywords": [
