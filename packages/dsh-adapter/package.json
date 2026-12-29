@@ -1,0 +1,16 @@
+{
+  "name": "@dsh-gateway/dsh-adapter",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "In-process DeepSeek Harness LLM runtime adapter, model discovery, and authenticated loopback bridge.",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@dsh-gateway/shared": "workspace:*",
+    "fastify": "^5.2.1"
+  }
+}

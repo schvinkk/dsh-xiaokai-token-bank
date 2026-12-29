@@ -1,0 +1,19 @@
+{
+  "name": "@dsh-gateway/core",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Standalone local HTTP gateway exposing DSH-connected models through OpenAI-style and Anthropic-style APIs.",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@dsh-gateway/shared": "workspace:*",
+    "fastify": "^5.2.1",
+    "dotenv": "^16.4.7"
+  }
+}

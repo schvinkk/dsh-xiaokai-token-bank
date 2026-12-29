@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH 模型网关",
+    "description": "将 DeepSeek Harness 中已配置的模型统一导出为本机 OpenAI 与 Anthropic 风格 API。"
+  }
+}

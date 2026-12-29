@@ -1,0 +1,1 @@
+{"version":3,"file":"errors.js","sourceRoot":"","sources":["../src/errors.ts"],"names":[],"mappings":"AAAA,MAAM,OAAO,YAAa,SAAQ,KAAK;IACQ;IAAkC;IAA/E,YAAY,OAAe,EAAkB,aAAa,GAAG,EAAkB,OAAO,eAAe;QACnG,KAAK,CAAC,OAAO,CAAC,CAAC;QAD4B,eAAU,GAAV,UAAU,CAAM;QAAkB,SAAI,GAAJ,IAAI,CAAkB;QAEnG,IAAI,CAAC,IAAI,GAAG,cAAc,CAAC;IAC7B,CAAC;CACF"}
