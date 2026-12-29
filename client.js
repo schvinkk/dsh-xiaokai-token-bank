@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   id: '@schvinkk/dsh-xiaokai-token-bank',
   factory: (require) => {
     const React = require('react')
-    const { useEffect, useState } = React
+    const { useEffect, useState, useCallback } = React
     const h = React.createElement
     const NS = 'modelGateway'
 
@@ -318,7 +318,12 @@ window.__ModuleLoader__.load({
       }
       ctx.slots.inject('sidebar.panellist', () =>
         ctx.slots.register({
-          name: 'sidebar.panellist', id: 'model-gateway', order: 60, label: zh.title,
+          name: 'sidebar.panellist', id: 'model-gateway', order: 60, label: zh2.title,
+        }, PanelIcon)
+      )
+      ctx.slots.inject('main', () =>
+        ctx.slots.register({
+          name: 'main', key: 'model-gateway',
         }, () => h(RelayPanel, {}))
       )
     }
@@ -477,6 +482,11 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('sidebar.panellist', () =>
         ctx.slots.register({
           name: 'sidebar.panellist', id: 'model-gateway', order: 60, label: zh2.title,
+        }, PanelIcon)
+      )
+      ctx.slots.inject('main', () =>
+        ctx.slots.register({
+          name: 'main', key: 'model-gateway',
         }, () => h(RelayPanel, {}))
       )
       ctx.slots.inject('plugins.bundle.config', () =>
