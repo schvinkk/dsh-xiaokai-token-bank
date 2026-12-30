@@ -4,7 +4,7 @@
 
 > **一个仓库，两种形态**：① **DSH 插件**——把 DSH 已配置的模型共享为本机 / 局域网 / 公网可用的 OpenAI + Anthropic API；② **独立中转站**——FastAPI 后端 + **Signal Desk 2.0** 门户站点，聚合 NVIDIA、AMD Radeon、本机 DSH 线路，支持多用户、会话令牌、Key 级额度、签到、邀请、兑换码、用量分析与管理后台，按 Token 计费。
 
-[![version](https://img.shields.io/badge/version-2.0.1-E34F1C.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.0.2-E34F1C.svg)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-0.2.x%20--%200.4.x-6E56CF.svg)](https://github.com/deepseek-ai)
 [![node](https://img.shields.io/badge/Node-%E2%89%A520-339933.svg)](package.json)
@@ -86,13 +86,15 @@
 
 ### 1）DSH 插件：本机模型网关
 
-安装：
+安装（任选一个 profile，常用 `web` / `tui` / `headless`）：
 
 ```bash
-dsh plugin add github:schvinkk/dsh-xiaokai-token-bank
+dsh plugin --profile web add github:schvinkk/dsh-xiaokai-token-bank
 ```
 
-装好后重启 DSH，插件会自动生成 `.env` 并启动网关（默认 `http://127.0.0.1:8787`）。
+> 插件已随仓库提交构建产物，**不包含 `prepare` / `prepack` 等安装期脚本**，从 GitHub 直接安装不需要 `allowBuilds` 授权；如果所在网络访问 GitHub 不稳定，也可以从 [GitHub Release](https://github.com/schvinkk/dsh-xiaokai-token-bank/releases/latest) 下载 `schvinkk-dsh-xiaokai-token-bank-*.tgz`，再执行 `dsh plugin --profile web add ./schvinkk-dsh-xiaokai-token-bank-2.0.2.tgz`。
+>
+> 安装完成后重启对应 profile（例如 `dsh web`），插件会自动在 profile 目录生成 `.env` 并启动网关（默认 `http://127.0.0.1:8787`），无需手动编辑配置。
 
 - 把 DSH 已配置模型暴露为 OpenAI 兼容 `/v1/chat/completions`、`/v1/models` 和 Anthropic 兼容 `/v1/messages`
 - 支持流式响应（SSE）
@@ -170,10 +172,10 @@ icon.svg             插件图标
 ### 插件（DSH 用户，推荐）
 
 ```bash
-dsh plugin add github:schvinkk/dsh-xiaokai-token-bank
+dsh plugin --profile web add github:schvinkk/dsh-xiaokai-token-bank
 ```
 
-装好后重启 DSH，插件会自动生成 `.env` 并启动网关（默认 `http://127.0.0.1:8787`）。
+装好后重启 DSH 对应 profile，插件会自动在 profile 目录生成 `.env` 并启动网关（默认 `http://127.0.0.1:8787`）。若 8787 端口已被占用，插件会安全禁用自身并在日志中提示，不会阻止 DSH 启动。
 
 ### 中转站后端（自托管）
 
@@ -270,7 +272,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 - **后端**：`pytest` 14 项全部通过（注册 / 登录 / 会话令牌与改密 / 门户对话 / Key 创建轮换启停 / 邀请 / 签到统计 / 兑换码与批量生成 / 用量汇总与 CSV / 系统设置与关闭注册 / OpenAI + Anthropic 非流与流式 / 限额拦截 / 静态站点）。
 - **门户**：桌面 1440×900 与移动 390×844 全链路 E2E 通过（注册 → 模型筛选 → 流式对话 → Key 创建 / 轮换 / 启停 → 用量与 CSV → 签到 / 邀请 → 管理后台 → 兑换码 → 调账 → 系统设置 → 接入文档 → 命令面板 → 改邮箱 → 深色主题 → 移动端五视图 → 嵌入模式）；0 页面错误、0 控制台错误、0 请求失败、移动端 0 横向溢出。
-- **插件**：`pnpm typecheck`、`pnpm test`（shared / gateway-core / dsh-adapter / dsh-plugin）、`pnpm build`、`pnpm verify:bundle` 全部通过。
+- **插件**：`pnpm typecheck`、`pnpm test`（shared / gateway-core / dsh-adapter / dsh-plugin）、`pnpm build`、`pnpm verify:bundle` 全部通过；已用真实 `@deepseek-ai/dsh@0.4.0-rc.2`（Node 24.24.0）实测：`dsh plugin --profile web add` 安装 → `--dump-config` 出现组合包层 → `dsh web` 正常启动并拉起网关 `:8787`，详见 [docs/dsh-runtime-validation.md](docs/dsh-runtime-validation.md)。
 - **兼容性**：适配 DSH `0.2.x`–`0.4.x`，Node `>= 20`；后端已在 Python 3.12 实测。
 
 ## 许可

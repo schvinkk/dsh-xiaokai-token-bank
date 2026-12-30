@@ -16,6 +16,9 @@ if (!patch.includes("name: '" + manifest.name + "'")) fail("bundle patch does no
 const pluginSource = readFileSync(resolve(root, "packages/dsh-plugin/src/index.ts"), "utf8");
 if (!pluginSource.includes('export const inject = ["llm"]')) fail("plugin entry must inject the DSH llm service");
 if (!manifest.engines?.node || !manifest.engines?.dsh) fail("Node.js and DSH compatibility ranges must be declared");
+for (const hook of ["prepare", "prepack", "preinstall", "install", "postinstall", "prepare:git"]) {
+  if (manifest.scripts?.[hook]) fail("package.json must not declare install-time script '" + hook + "' (GitHub installs must work without pnpm build approvals)");
+}
 if (manifest.exports?.["./locale/*.json"] !== "./locale/*.json" || manifest.exports?.["./package.json"] !== "./package.json") fail("plugin locale and package metadata exports must be declared");
 if (manifest.icon !== "./icon.svg") fail("package icon must reference the packaged icon.svg");
 if (!manifest.dependencies?.fastify || !manifest.dependencies?.dotenv) fail("runtime dependencies must be declared at the bundle root");

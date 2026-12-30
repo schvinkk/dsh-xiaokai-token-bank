@@ -1,6 +1,6 @@
 {
   "name": "@dsh-gateway/dsh-adapter",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "type": "module",
   "description": "In-process DeepSeek Harness LLM runtime adapter, model discovery, and authenticated loopback bridge.",
   "main": "./dist/index.js",

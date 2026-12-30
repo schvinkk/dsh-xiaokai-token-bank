@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.2 (2026-12-30) · DSH 一键安装修复
+
+- **修复从 GitHub 安装报 `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`**：移除 `package.json` 的 `prepare` / `prepack` 安装期脚本（构建产物本来就随仓库提交，`lib/` 与 `dist/` 已包含在 `files` 中）。现在 `dsh plugin --profile web add github:schvinkk/dsh-xiaokai-token-bank` 不需要任何 `allowBuilds` 授权或二次重试，装完即可启动。
+- **安装命令补全**：README 中所有安装示例改为 DSH 实际要求的 `dsh plugin --profile web add ...`；新增 Release tarball 离线安装方式与 8787 端口占用时的安全降级说明。
+- **防回归守卫**：`scripts/verify-bundle.mjs` 新增检查，禁止 `prepare` / `prepack` / `preinstall` / `install` / `postinstall` 等安装期脚本再次混入；同时校验 npm pack 产物包含入口、补丁、图标与 locale。
+- **真实 DSH 运行时验证**：使用 `@deepseek-ai/dsh@0.4.0-rc.2`（Node 24.24.0）完成安装、`--dump-config` 组合检查、`dsh web` 启动与网关 `:8787` 就绪验证，结果记录在 `docs/dsh-runtime-validation.md`。
+- 版本同步至 `2.0.2`（后端健康检查、插件 Monorepo 各包与文档）。
+
 ## v2.0.1 (2026-12-30) · 跨目录启动与测试健壮性
 
 - **后端不再依赖启动目录**：`server/app/main.py` 的静态站点、静态资源与旧控制台改为基于 `server/` 文件位置定位。此前从仓库根目录启动或运行测试会因为相对路径找不到 `app/static`；现在任意工作目录启动 FastAPI 都能正确提供 Signal Desk 门户与静态资源。
