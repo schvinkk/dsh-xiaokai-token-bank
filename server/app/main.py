@@ -82,7 +82,7 @@ from app.upstreams import (
     sync_all_models,
 )
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 
 app = FastAPI(
     title="XiaoK Token Bank",

@@ -98,7 +98,7 @@ def test_health_public_catalog_and_site(client):
     h = client.get("/ai/health")
     assert h.status_code == 200 and h.json()["ok"] is True
     assert "redeem-codes" in h.json()["features"]
-    assert "session-tokens" in h.json()["features"] and h.json()["version"] == "2.0.1"
+    assert "session-tokens" in h.json()["features"] and h.json()["version"] == "2.0.2"
     cat = client.get("/ai/v1/catalog").json()
     assert cat["total"] >= 2
     assert any(m["id"] == "xkb-gpt-5" and m["provider"] == "nvidia" for m in cat["data"])

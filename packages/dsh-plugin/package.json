@@ -1,6 +1,6 @@
 {
   "name": "@dsh-gateway/dsh-plugin-entry",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness host plugin entry for the DSH Model Gateway local adapter bridge.",
