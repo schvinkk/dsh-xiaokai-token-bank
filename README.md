@@ -4,7 +4,7 @@
 
 > **一个仓库，两种形态**：① **DSH 插件**——把 DSH 已配置的模型共享为本机 / 局域网 / 公网可用的 OpenAI + Anthropic API；② **独立中转站**——FastAPI 后端 + **Signal Desk 2.0** 门户站点，聚合 NVIDIA、AMD Radeon、本机 DSH 线路，支持多用户、会话令牌、Key 级额度、签到、邀请、兑换码、用量分析与管理后台，按 Token 计费。
 
-[![version](https://img.shields.io/badge/version-2.0.0-E34F1C.svg)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-2.0.1-E34F1C.svg)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-0.2.x%20--%200.4.x-6E56CF.svg)](https://github.com/deepseek-ai)
 [![node](https://img.shields.io/badge/Node-%E2%89%A520-339933.svg)](package.json)
@@ -186,6 +186,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 打开 `http://127.0.0.1:8000/` 即为 Signal Desk 门户；`/panel` 保留旧单文件控制台；`/site/embed.html?embed=1` 用于网站 iframe 嵌入。
+
+> **网站接入建议（重要）**：Signal Desk 2.0 门户与完整管理能力由 `server/`（FastAPI + SQLite/PostgreSQL）提供，推荐网站直接接入这套自托管后端（或 iframe 嵌入 `/site/embed.html?embed=1`）。`edge/` 下的 Supabase Edge Functions 只提供轻量托管版：注册 / 登录 / 余额 / 签到 / 兑换 / 基础 Key 管理 / OpenAI 与 Anthropic 代理；v2 的会话令牌与改密、邀请统计、Key 轮换 / 额度 / 白名单、用量汇总与 CSV 导出、公开站点设置与完整运营后台请使用自托管后端。
 
 ### 公网访问
 

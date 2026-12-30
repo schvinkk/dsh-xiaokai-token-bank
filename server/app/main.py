@@ -5,6 +5,7 @@ import json
 import secrets
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -81,7 +82,7 @@ from app.upstreams import (
     sync_all_models,
 )
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 
 app = FastAPI(
     title="XiaoK Token Bank",
@@ -1121,30 +1122,28 @@ def admin_put_settings(data: Dict[str, Any], db: Session = Depends(get_db)):
 
 app.include_router(admin_router)
 
-# 静态站点板块
-app.mount("/site", StaticFiles(directory="site", html=True), name="site")
-app.mount("/static", StaticFiles(directory="app/static", html=True), name="static")
+# 静态站点板块（基于 server/ 目录定位，不依赖启动时的工作目录）
+BASE_DIR = Path(__file__).resolve().parent.parent
+SITE_DIR = BASE_DIR / "site"
+STATIC_DIR = BASE_DIR / "app" / "static"
+app.mount("/site", StaticFiles(directory=str(SITE_DIR), html=True), name="site")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
 
 
 @app.get("/", response_class=HTMLResponse)
 def index():
     """默认工作台：优先新版门户（site/index.html），否则回退单文件面板。"""
-    import os
-
-    site_index = "site/index.html"
-    if os.path.exists(site_index):
-        with open(site_index, encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
-    with open("app/static/panel.html", encoding="utf-8") as f:
-        html = f.read()
+    site_index = SITE_DIR / "index.html"
+    if site_index.exists():
+        return HTMLResponse(content=site_index.read_text(encoding="utf-8"))
+    html = (STATIC_DIR / "panel.html").read_text(encoding="utf-8")
     html = html.replace("{{PREFIX}}", settings.API_PREFIX).replace("{{BRAND}}", BRAND)
     return HTMLResponse(content=html)
 
 
 @app.get("/panel", response_class=HTMLResponse)
 def legacy_panel():
-    with open("app/static/panel.html", encoding="utf-8") as f:
-        html = f.read()
+    html = (STATIC_DIR / "panel.html").read_text(encoding="utf-8")
     html = html.replace("{{PREFIX}}", settings.API_PREFIX).replace("{{BRAND}}", BRAND)
     return HTMLResponse(content=html)
 

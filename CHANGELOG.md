@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.1 (2026-12-30) · 跨目录启动与测试健壮性
+
+- **后端不再依赖启动目录**：`server/app/main.py` 的静态站点、静态资源与旧控制台改为基于 `server/` 文件位置定位。此前从仓库根目录启动或运行测试会因为相对路径找不到 `app/static`；现在任意工作目录启动 FastAPI 都能正确提供 Signal Desk 门户与静态资源。
+- **根目录一条命令跑测试**：新增仓库根 `pytest.ini`（`pythonpath = server`、`testpaths = server/tests`），`python3 -m pytest -q` 与 `cd server && python3 -m pytest tests -q` 都可直接跑完 14 项后端测试。
+- **接入文档说清托管边界**：README 明确说明网站接入推荐使用自托管 FastAPI 后端（或 iframe 门户）；Supabase Edge 轻量版仅覆盖注册/登录/余额/签到/兑换/基础 Key 管理与代理，v2 的会话令牌与改密、邀请统计、Key 轮换与额度白名单、用量导出和完整管理后台需使用自托管后端，避免对接时误判能力范围。
+- 版本同步至 `2.0.1`（后端健康检查、插件 Monorepo 各包与文档）。
+
 ## v2.0.0 (2026-12-30) · Signal Desk
 
 一次面向真实使用体验的全面升级：门户站点整体重写为 **Signal Desk** 设计语言，后端补齐会话令牌、邀请、连续签到、Key 轮换、用量分析与批量运营能力，插件同步适配 v2 会话令牌。

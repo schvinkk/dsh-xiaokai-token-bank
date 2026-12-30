@@ -1,4 +1,4 @@
-# 小 K 模型中转站 · FastAPI 后端（v2.0.0 · Signal Desk）
+# 小 K 模型中转站 · FastAPI 后端（v2.0.1 · Signal Desk）
 
 多上游大模型 API 中转：统一 OpenAI / Anthropic 接口，按 Token 计费，支持多用户、7 天会话令牌、Key 级额度与轮换、邀请好友、连续签到、兑换码、用量分析与管理员后台，并内置 **Signal Desk 2.0** 门户（桌面 / 移动 / iframe 嵌入）。
 

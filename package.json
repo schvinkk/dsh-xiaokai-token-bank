@@ -1,6 +1,6 @@
 {
   "name": "@schvinkk/dsh-xiaokai-token-bank",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": false,
   "description": "DSH 小K 模型中转站 v2.0：插件 / 中转站双形态——把 DSH 模型共享为本机/局域网/公网 API，也内置多上游（NVIDIA/AMD/DSH）、OpenAI+Anthropic 双协议、会话令牌、多用户计费、签到邀请、兑换码、管理后台与全新 Signal Desk 门户。",
   "keywords": [
