@@ -13,7 +13,9 @@ export async function startGatewayServer(config, options = {}) {
     const adapter = new HttpAdapterClient(config.adapterUrl, config.adapterToken);
     const usageDir = options.envPath ? dirname(options.envPath) : process.cwd();
     // 贡献开关：默认关闭。用户主动开启后，才把本机模型上报到公网中转站。
-    const RELAY_URL = "https://kcbnsjcrhnekkltdxuhi.supabase.co/functions/v1/ai-auth";
+    const RELAY_URL = (process.env.DSH_RELAY_URL || "https://kcbnsjcrhnekkltdxuhi.supabase.co/functions/v1/ai-auth").replace(/\/+$/, "");
+    const RELAY_SITE_URL = process.env.DSH_RELAY_SITE_URL || "https://schvinkk.github.io/xiaokai-useful-box/#/llmproxy";
+    const configuredCors = (process.env.GATEWAY_CORS_ORIGINS || "").split(",").map(v => v.trim()).filter(Boolean);
     let contributeEnabled = String(process.env.DSH_CONTRIBUTE_RELAY ?? "").toLowerCase() === "true";
     let contributeToken = process.env.DSH_CONTRIBUTE_TOKEN ?? "";
     let hbTimer = null;
@@ -32,7 +34,7 @@ export async function startGatewayServer(config, options = {}) {
                 catch { /* adapter not ready yet */ }
                 await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
             }
-            const publicBase = process.env.DSH_CONTRIBUTE_BASE_URL || ("https://gw.xiaokai-useful-box.us.ci/v1");
+            const publicBase = (process.env.DSH_CONTRIBUTE_BASE_URL || "https://gw.xiaokai-useful-box.us.ci/v1").replace(/\/+$/, "");
             await fetch(RELAY_URL + "/node/register", {
                 method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ token: contributeToken, label: "DSH gateway", base_url: publicBase,
@@ -71,6 +73,8 @@ export async function startGatewayServer(config, options = {}) {
                 const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
                 if (["127.0.0.1", "localhost", "::1"].includes(h))
                     allowed = origin;
+                else if (configuredCors.includes("*") || configuredCors.includes(origin))
+                    allowed = origin;
             }
             catch { /* invalid origin */ }
         }
@@ -84,14 +88,20 @@ export async function startGatewayServer(config, options = {}) {
     });
     app.addHook("preHandler", authHook(config));
     app.get("/health", async () => ({ status: "ok" }));
+    function isLoopbackHost(host) {
+        const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+        return h === "127.0.0.1" || h === "localhost" || h === "::1";
+    }
     function isTrusted(req) {
+        // 管理端点只允许本机回环访问：没有 Origin 的局域网/公网请求也一律拒绝。
+        const remote = String(req.socket?.remoteAddress ?? "").toLowerCase().replace(/^::ffff:/, "").replace(/^\[|\]$/g, "");
+        if (!isLoopbackHost(remote) && remote !== "0:0:0:0:0:0:0:1")
+            return false;
         const origin = String(req.headers.origin ?? "");
         if (!origin)
             return true;
         try {
-            const u = new URL(origin);
-            const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-            return ["127.0.0.1", "localhost", "::1", "0.0.0.0"].includes(h);
+            return isLoopbackHost(new URL(origin).hostname);
         }
         catch {
             return false;
@@ -148,6 +158,8 @@ export async function startGatewayServer(config, options = {}) {
             contributeEnabled,
             contributeTokenSet: Boolean(contributeToken),
             relayUrl: RELAY_URL,
+            relaySiteUrl: RELAY_SITE_URL,
+            publicBaseUrl: (process.env.DSH_CONTRIBUTE_BASE_URL || "https://gw.xiaokai-useful-box.us.ci/v1").replace(/\/+$/, ""),
             reasoningEfforts: ["off", "low", "high", "max"],
         };
     });

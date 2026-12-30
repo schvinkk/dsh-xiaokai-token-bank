@@ -1,12 +1,17 @@
+import asyncio
+import json
+import secrets
+import time
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func
+from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -18,18 +23,31 @@ from app.auth import (
     verify_api_key,
 )
 from app.config import BRAND, settings
-from app.credits import get_user_balance, signin
+from app.credits import add_balance, can_signin_today, get_user_balance, signin
 from app.database import SessionLocal, get_db, init_db
-from app.models import ApiKey, SignInLog, UsageLog, User
-from app.proxy import proxy_chat_completions
+from app.models import ApiKey, RedeemCode, SignInLog, Transaction, UsageLog, User
+from app.proxy import (
+    _extract_bearer,
+    get_proxy_context,
+    proxy_anthropic_messages,
+    proxy_chat_completions,
+)
 from app.probe import probe_aliases, probe_results, usable_aliases
 from app.ratelimit import configure as configure_ratelimit
 from app.ratelimit import limiter
+from app.runtime import get_runtime, load_runtime, public_meta, update_runtime
 from app.schemas import (
+    AdminBalanceAdjust,
+    AdminStatusUpdate,
     ApiKeyOut,
     BalanceOut,
+    KeyCreate,
+    KeyPatch,
+    RedeemCodeCreate,
+    RedeemRequest,
     SignInOut,
     TokenOut,
+    TransactionOut,
     UpstreamOut,
     UsageOut,
     UserLogin,
@@ -39,14 +57,22 @@ from app.schemas import (
 from app.upstreams import (
     alias_health,
     alias_table,
+    compute_cost,
     effective_target,
     enabled_upstreams,
+    model_catalog,
     registry,
     resolve_alias,
     sync_all_models,
 )
 
-app = FastAPI(title="LLM Model Proxy", version="2.0.0")
+APP_VERSION = "1.0.0"
+
+app = FastAPI(
+    title="XiaoK Token Bank",
+    description="小K 模型中转站：OpenAI / Anthropic 兼容接口，多上游路由与按 Token 计费。",
+    version=APP_VERSION,
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -54,6 +80,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-Id", "X-Upstream", "X-Upstream-Model", "X-Cost", "X-Balance-Remaining"],
 )
 
 router = APIRouter(prefix=settings.API_PREFIX)
@@ -62,11 +89,22 @@ router = APIRouter(prefix=settings.API_PREFIX)
 @app.on_event("startup")
 async def startup():
     init_db()
+    db = SessionLocal()
+    try:
+        load_runtime(db)
+    finally:
+        db.close()
     configure_ratelimit(settings.RATE_LIMIT_PER_MIN, settings.MAX_CONCURRENT_PER_USER)
     if settings.AUTO_SYNC_MODELS:
-        await sync_all_models()
+        try:
+            await sync_all_models()
+        except Exception:
+            pass
     if settings.PROBE_ALIASES_ON_STARTUP:
-        await probe_aliases()
+        try:
+            await probe_aliases()
+        except Exception:
+            pass
 
 
 @app.on_event("shutdown")
@@ -99,13 +137,18 @@ def get_current_key(
     authorization: Optional[str] = Header(None),
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
 ) -> int:
-    """返回当前 API Key 的 user_id。session 关闭后不再触碰 ORM 属性，避免 DetachedInstanceError。"""
+    """返回当前 API Key 的 user_id；校验 Key 过期、账号状态。"""
     api_key = _extract_key(authorization, x_api_key)
     db = SessionLocal()
     try:
         key = verify_api_key(db, api_key)
         if not key:
             raise HTTPException(status_code=401, detail="Invalid API key")
+        if key.expires_at is not None and key.expires_at < datetime.utcnow():
+            raise HTTPException(status_code=401, detail="API key 已过期")
+        user = db.query(User).filter(User.id == key.user_id).first()
+        if not user or not user.is_active:
+            raise HTTPException(status_code=403, detail="账号已被停用")
         return key.user_id
     finally:
         db.close()
@@ -126,18 +169,20 @@ def register(data: UserRegister, db: Session = Depends(get_db)):
     if get_user_by_email(db, data.email):
         raise HTTPException(status_code=400, detail="邮箱已被注册")
     user, plain, prefix = create_user(db, data.username, data.email, data.password)
-    if settings.NEW_USER_BONUS > 0:
-        user.balance = settings.NEW_USER_BONUS
-        db.commit()
+    bonus = Decimal(str(get_runtime().get("new_user_bonus", 0)))
+    if bonus > 0:
+        add_balance(db, user.id, bonus, kind="bonus", note="新用户注册赠送")
         db.refresh(user)
+    key = db.query(ApiKey).filter(ApiKey.user_id == user.id).order_by(ApiKey.id.asc()).first()
     return {
         "msg": "registered",
         "api_key": plain,
         "prefix": prefix,
+        "key_id": key.id if key else None,
         "user_id": user.id,
         "username": user.username,
         "balance": float(user.balance),
-        "terms": settings.TERMS_TEXT,
+        "terms": get_runtime().get("terms", settings.TERMS_TEXT),
     }
 
 
@@ -162,16 +207,16 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
         db.refresh(key)
         return TokenOut(
             api_key=plain, prefix=prefix, user_id=user.id, username=user.username,
-            terms=settings.TERMS_TEXT,
+            terms=get_runtime().get("terms", settings.TERMS_TEXT), key_id=key.id, balance=float(user.balance),
         )
-    # 明文只存哈希，登录时轮换出一把新 key 返回给用户
+    # 明文只存哈希，登录时轮换出当前默认 key 返回给用户
     plain, key_hash, prefix = generate_api_key()
     key.key_hash = key_hash
     key.prefix = prefix
     db.commit()
     return TokenOut(
         api_key=plain, prefix=prefix, user_id=user.id, username=user.username,
-        terms=settings.TERMS_TEXT,
+        terms=get_runtime().get("terms", settings.TERMS_TEXT), key_id=key.id, balance=float(user.balance),
     )
 
 
@@ -186,11 +231,13 @@ def me(user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
 @router.get("/auth/balance", response_model=BalanceOut)
 def balance(user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
     bal = get_user_balance(db, user_id)
+    rt = get_runtime()
     return BalanceOut(
         balance=float(bal),
-        daily_checkin_amount=settings.DAILY_CHECKIN_AMOUNT,
-        price_in=settings.DEFAULT_PRICE_IN,
-        price_out=settings.DEFAULT_PRICE_OUT,
+        daily_checkin_amount=float(rt.get("daily_checkin_amount", 0)),
+        price_in=float(rt.get("price_in", 0.002)),
+        price_out=float(rt.get("price_out", 0.008)),
+        signed_in_today=not can_signin_today(db, user_id),
     )
 
 
@@ -199,35 +246,76 @@ def do_signin(user_id: int = Depends(get_current_key), db: Session = Depends(get
     return signin(db, user_id)
 
 
+@router.post("/auth/redeem")
+def redeem(data: RedeemRequest, user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
+    code = data.code.strip()
+    row = db.query(RedeemCode).filter(RedeemCode.code == code).first()
+    if not row or not row.enabled:
+        raise HTTPException(status_code=404, detail="兑换码不存在或已停用")
+    if row.expires_at is not None and row.expires_at < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="兑换码已过期")
+    if row.used_count >= row.max_uses:
+        raise HTTPException(status_code=400, detail="兑换码已被使用完")
+    res = db.execute(
+        update(RedeemCode)
+        .where(RedeemCode.id == row.id, RedeemCode.used_count < RedeemCode.max_uses, RedeemCode.enabled == True)  # noqa: E712
+        .values(used_count=RedeemCode.used_count + 1)
+    )
+    if res.rowcount == 0:
+        raise HTTPException(status_code=400, detail="兑换码已被领取完")
+    amount = float(row.amount)
+    bal = add_balance(db, user_id, row.amount, kind="redeem", note=f"兑换码 {code[:4]}***")
+    return {"success": True, "amount": amount, "balance": float(bal), "message": f"兑换成功，到账 {amount:g} 元"}
+
+
+@router.get("/auth/transactions", response_model=List[TransactionOut])
+def transactions(
+    user_id: int = Depends(get_current_key),
+    db: Session = Depends(get_db),
+    limit: int = 50,
+):
+    return (
+        db.query(Transaction)
+        .filter(Transaction.user_id == user_id)
+        .order_by(Transaction.id.desc())
+        .limit(min(max(limit, 1), 200))
+        .all()
+    )
+
+
 # ---------------- keys ----------------
+
+
+def _key_out(k: ApiKey) -> ApiKeyOut:
+    return ApiKeyOut(
+        id=k.id, prefix=k.prefix, name=k.name, is_active=k.is_active,
+        created_at=k.created_at, last_used=k.last_used, expires_at=k.expires_at,
+        quota=float(k.quota) if k.quota is not None else None,
+        used=float(k.used or 0), allowed_models=k.allowed_models or "",
+    )
 
 
 @router.get("/auth/keys", response_model=List[ApiKeyOut])
 def list_keys(user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
-    return (
+    rows = (
         db.query(ApiKey)
         .filter(ApiKey.user_id == user_id)
         .order_by(ApiKey.id.asc())
         .all()
     )
+    return [_key_out(k) for k in rows]
 
 
 @router.post("/auth/keys", response_model=TokenOut)
 def create_key(
+    data: Optional[KeyCreate] = None,
     user_id: int = Depends(get_current_key),
     db: Session = Depends(get_db),
-    data: Optional[dict] = None,
 ):
-    """新建一把 Key。body 可传 {"name": "...", "expires_in_days": 30}。"""
-    data = data or {}
-    name = str(data.get("name") or "additional")[:64]
-    expires_at = None
-    days = data.get("expires_in_days")
-    if days:
-        try:
-            expires_at = datetime.utcnow() + timedelta(days=int(days))
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="expires_in_days 必须是整数")
+    """新建一把 Key：支持名称、过期天数、额度上限与允许模型（逗号分隔，可用 * 通配）。"""
+    data = data or KeyCreate()
+    name = str(data.name or "additional")[:64]
+    expires_at = datetime.utcnow() + timedelta(days=data.expires_in_days) if data.expires_in_days else None
     plain, key_hash, prefix = generate_api_key()
     new_key = ApiKey(
         user_id=user_id,
@@ -235,13 +323,42 @@ def create_key(
         prefix=prefix,
         name=name,
         expires_at=expires_at,
+        quota=data.quota,
+        allowed_models=(data.allowed_models or "").strip()[:1000],
     )
     db.add(new_key)
     db.commit()
+    db.refresh(new_key)
     user = db.query(User).filter(User.id == user_id).first()
     return TokenOut(
-        api_key=plain, prefix=prefix, user_id=user.id, username=user.username
+        api_key=plain, prefix=prefix, user_id=user.id, username=user.username,
+        key_id=new_key.id, balance=float(user.balance), expires_at=expires_at,
+        quota=data.quota, allowed_models=new_key.allowed_models or "",
     )
+
+
+@router.patch("/auth/keys/{key_id}", response_model=ApiKeyOut)
+def patch_key(
+    key_id: int, data: KeyPatch,
+    user_id: int = Depends(get_current_key), db: Session = Depends(get_db),
+):
+    target = db.query(ApiKey).filter(ApiKey.id == key_id, ApiKey.user_id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Key not found")
+    fields = data.model_fields_set
+    if data.name is not None:
+        target.name = data.name[:64]
+    if data.is_active is not None:
+        target.is_active = data.is_active
+    if "quota" in fields:
+        target.quota = data.quota
+    if data.allowed_models is not None:
+        target.allowed_models = data.allowed_models.strip()[:1000]
+    if data.expires_in_days is not None:
+        target.expires_at = datetime.utcnow() + timedelta(days=data.expires_in_days)
+    db.commit()
+    db.refresh(target)
+    return _key_out(target)
 
 
 @router.delete("/auth/keys/{key_id}")
@@ -265,14 +382,61 @@ def usage(
     user_id: int = Depends(get_current_key),
     db: Session = Depends(get_db),
     limit: int = 50,
+    offset: int = 0,
+    model: Optional[str] = None,
+    days: Optional[int] = None,
+    key_id: Optional[int] = None,
 ):
-    return (
-        db.query(UsageLog)
-        .filter(UsageLog.user_id == user_id)
-        .order_by(UsageLog.created_at.desc())
-        .limit(min(limit, 200))
-        .all()
-    )
+    q = db.query(UsageLog).filter(UsageLog.user_id == user_id)
+    if model:
+        q = q.filter(or_(UsageLog.model == model, UsageLog.alias == model))
+    if key_id:
+        q = q.filter(UsageLog.api_key_id == key_id)
+    if days and days > 0:
+        q = q.filter(UsageLog.created_at >= datetime.utcnow() - timedelta(days=min(days, 365)))
+    return q.order_by(UsageLog.created_at.desc()).offset(max(offset, 0)).limit(min(limit, 200)).all()
+
+
+@router.get("/auth/usage/summary")
+def usage_summary(
+    user_id: int = Depends(get_current_key),
+    db: Session = Depends(get_db),
+    days: int = 30,
+):
+    days = min(max(days, 1), 365)
+    since = (datetime.utcnow() - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = db.query(UsageLog).filter(UsageLog.user_id == user_id, UsageLog.created_at >= since).all()
+    daily = {}
+    for i in range(days):
+        d = (since + timedelta(days=i)).strftime("%Y-%m-%d")
+        daily[d] = {"date": d, "requests": 0, "tokens": 0, "cost": 0.0}
+    by_model: Dict[str, dict] = {}
+    by_upstream: Dict[str, dict] = {}
+    total_req = total_tokens = 0
+    total_cost = 0.0
+    for r in rows:
+        day = r.created_at.strftime("%Y-%m-%d")
+        if day not in daily:
+            daily[day] = {"date": day, "requests": 0, "tokens": 0, "cost": 0.0}
+        daily[day]["requests"] += 1
+        daily[day]["tokens"] += int(r.total_tokens or 0)
+        daily[day]["cost"] += float(r.cost or 0)
+        total_req += 1
+        total_tokens += int(r.total_tokens or 0)
+        total_cost += float(r.cost or 0)
+        m = by_model.setdefault(r.model, {"model": r.model, "requests": 0, "tokens": 0, "cost": 0.0})
+        m["requests"] += 1; m["tokens"] += int(r.total_tokens or 0); m["cost"] += float(r.cost or 0)
+        u = by_upstream.setdefault(r.upstream or "unknown", {"upstream": r.upstream or "unknown", "requests": 0, "tokens": 0, "cost": 0.0})
+        u["requests"] += 1; u["tokens"] += int(r.total_tokens or 0); u["cost"] += float(r.cost or 0)
+    return {
+        "days": days,
+        "total_requests": total_req,
+        "total_tokens": total_tokens,
+        "total_cost": round(total_cost, 6),
+        "daily": list(daily.values()),
+        "by_model": sorted(by_model.values(), key=lambda x: x["tokens"], reverse=True)[:30],
+        "by_upstream": sorted(by_upstream.values(), key=lambda x: x["tokens"], reverse=True),
+    }
 
 
 # ---------------- proxy ----------------
@@ -284,27 +448,72 @@ async def chat_completions(
     authorization: Optional[str] = Header(None),
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
 ):
-    raw = authorization or x_api_key or ""
-    if raw.startswith("Bearer "):
-        raw = raw[7:]
+    raw = _extract_bearer(authorization, x_api_key)
     scope = raw[:24] if raw else "anonymous"
     await limiter.check(0, scope)
     return await proxy_chat_completions(request, authorization, x_api_key)
 
 
+@router.post("/v1/messages")
+async def anthropic_messages(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+):
+    """Anthropic Messages API 兼容入口（Claude Code / Anthropic SDK 可直接接入）。"""
+    raw = _extract_bearer(authorization, x_api_key)
+    scope = raw[:24] if raw else "anonymous"
+    await limiter.check(0, scope)
+    return await proxy_anthropic_messages(request, authorization, x_api_key)
+
+
+@router.post("/v1/messages/count_tokens")
+async def anthropic_count_tokens(request: Request):
+    """Anthropic count_tokens 兼容：粗略估算，仅用于客户端上下文提示。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    text = json.dumps(body.get("messages") or [], ensure_ascii=False) + json.dumps(body.get("system") or "", ensure_ascii=False)
+    return {"input_tokens": max(1, len(text) // 3)}
+
+
+@router.get("/v1/catalog")
+async def model_market():
+    """模型广场：别名目录 + 能力标签 + 线路 + 价格 + 可用状态。"""
+    catalog = model_catalog()
+    raw_models: List[dict] = []
+    for up in enabled_upstreams():
+        if not (up.api_key or up.name == "dsh"):
+            continue
+        for mid in up.models:
+            if settings.FILTER_SYNCED_TO_ALIASES and up.name not in ("dsh",) and not up.models_static:
+                # 非白名单上游只展示被别名引用的模型，避免列表过长且不可用
+                if mid not in {m["upstream_model"] for m in catalog}:
+                    continue
+            raw_models.append({
+                "id": mid, "object": "model", "owned_by": up.name, "provider": up.name,
+                "provider_label": {"nvidia": "NVIDIA", "amd": "AMD Radeon", "dsh": "DSH 本机"}.get(up.name, up.name),
+                "is_alias": False, "status": "available",
+                "tags": ["general"], "price_in": float(get_runtime()["price_in"]),
+                "price_out": float(get_runtime()["price_out"]),
+                "capabilities": {"chat": True, "stream": bool(up.api_key or up.name == "dsh")},
+            })
+    existing = {m["id"] for m in catalog}
+    for m in raw_models:
+        if m["id"] not in existing:
+            catalog.append(m)
+            existing.add(m["id"])
+    return {"object": "list", "data": catalog, "total": len(catalog)}
+
+
 @router.get("/v1/aliases/health")
 async def aliases_health():
-    """品牌别名到上游模型的实际映射与健康状态。
-
-    status:
-      ok       目标模型在上游存在
-      fallback 目标模型已下线，已降级到同上游的替代模型
-      missing  目标模型不存在且无可用替代
-      unknown  该上游尚未拉取到模型表
-    额外返回 probe 字段：真实调用探测结果（ok / reason）。
-    """
     if settings.AUTO_SYNC_MODELS:
-        await sync_all_models()
+        try:
+            await sync_all_models()
+        except Exception:
+            pass
     health_map = alias_health()
     probes = probe_results()
     counts: Dict[str, int] = {}
@@ -316,117 +525,137 @@ async def aliases_health():
             info["probe_reason"] = p.get("reason", "")
         health_map[alias] = info
         counts[info["status"]] = counts.get(info["status"], 0) + 1
-    return {
-        "object": "alias.health",
-        "summary": counts,
-        "aliases": health_map,
-    }
+    return {"object": "alias.health", "summary": counts, "aliases": health_map}
 
 
 @router.post("/v1/aliases/probe")
 async def aliases_probe():
-    """手动触发一次真实调用探测（会实际请求上游，消耗少量配额）。"""
     results = await probe_aliases()
     ok = sum(1 for r in results.values() if r.get("ok") == "true")
-    return {
-        "object": "alias.probe",
-        "total": len(results),
-        "usable": ok,
-        "unusable": len(results) - ok,
-        "results": results,
-    }
+    return {"object": "alias.probe", "total": len(results), "usable": ok, "unusable": len(results) - ok, "results": results}
 
 
 @router.get("/v1/models")
 async def list_models():
-    """返回自有品牌模型名 + 各上游实际模型，前端下拉框直接用。
-
-    探测失败的别名会被剔除，避免用户点到上游没有后端的模型。
-    """
+    """OpenAI 兼容模型列表：品牌别名 + 白名单/已引用上游模型（含能力元数据）。"""
     models: List[dict] = []
     seen = set()
-    allowed = set(usable_aliases())
-
+    catalog = model_catalog()
+    catalog_by_id = {m["id"]: m for m in catalog}
     for alias, info in alias_table().items():
-        if alias not in allowed:
-            continue
         _, actual_model = effective_target(alias)
+        meta = catalog_by_id.get(alias, {})
         models.append(
             {
                 "id": alias,
                 "object": "model",
-                "owned_by": BRAND,
-                "upstream": info["upstream"],
+                "owned_by": meta.get("provider") or info["upstream"],
+                "provider": info["upstream"],
                 "upstream_model": actual_model,
+                "name": meta.get("name", alias),
+                "tags": meta.get("tags", ["general"]),
+                "status": meta.get("status", "available"),
+                "price_in": meta.get("price_in"),
+                "price_out": meta.get("price_out"),
+                "capabilities": meta.get("capabilities", {"chat": True}),
             }
         )
         seen.add(alias)
-
-    if settings.AUTO_SYNC_MODELS:
-        synced = await sync_all_models()
-        # 筛选：默认只展示「别名引用到的模型 + 自有 dsh + 白名单静态上游」，
-        # 不把上游全量目录搬上前台（用户点了用不了的模型更糟）。
-        # FILTER_SYNCED_TO_ALIASES=false 可恢复全量展示。
-        referenced = set()
-        for _alias, target in settings.aliases.items():
-            _prov, _mid = resolve_alias(_alias)
-            if _mid:
-                referenced.add(_mid)
-        for up_name, ids in synced.items():
-            up = registry.get(up_name)
-            static = bool(up and getattr(up, "models_static", False))
-            for mid in ids:
-                if mid in seen:
-                    continue
-                if (settings.FILTER_SYNCED_TO_ALIASES and up_name != "dsh"
-                        and not static and mid not in referenced):
-                    continue
-                seen.add(mid)
-                models.append(
-                    {
-                        "id": mid,
-                        "object": "model",
-                        "owned_by": up_name,
-                        "upstream": up_name,
-                        "upstream_model": mid,
-                    }
-                )
-
+    referenced = {m["upstream_model"] for m in catalog if m.get("upstream_model")}
+    for up in enabled_upstreams():
+        if not (up.api_key or up.name == "dsh"):
+            continue
+        for mid in up.models:
+            if mid in seen:
+                continue
+            if settings.FILTER_SYNCED_TO_ALIASES and up.name != "dsh" and not up.models_static and mid not in referenced:
+                continue
+            seen.add(mid)
+            models.append({
+                "id": mid, "object": "model", "owned_by": up.name, "provider": up.name,
+                "upstream_model": mid, "name": mid, "tags": ["general"], "status": "available",
+                "price_in": float(get_runtime()["price_in"]), "price_out": float(get_runtime()["price_out"]),
+                "capabilities": {"chat": True, "stream": bool(up.api_key or up.name == "dsh")},
+            })
     return {"object": "list", "data": models}
+
+
+@router.get("/pricing")
+def pricing():
+    meta = public_meta()
+    return {
+        **meta,
+        "currency": "CNY",
+        "unit": "per_1k_tokens",
+        "checkin_enabled": float(meta["daily_checkin_amount"]) > 0,
+        "upstreams": [
+            {"name": u.name, "enabled": u.enabled, "configured": bool(u.api_key or u.name == "dsh")}
+            for u in enabled_upstreams()
+        ],
+    }
 
 
 @router.get("/upstreams", response_model=List[UpstreamOut])
 async def list_upstreams():
     out = []
-    for up in enabled_upstreams():
-        out.append(
-            UpstreamOut(
-                name=up.name,
-                base_url=up.base_url,
-                enabled=up.enabled,
-                model_count=len(up.models),
-                last_error=up.last_error,
-            )
+
+    async def probe(up):
+        configured = bool(up.api_key or up.name == "dsh")
+        reachable = None
+        latency = None
+        err = up.last_error
+        if configured and (up.api_key or up.name == "dsh"):
+            t0 = time.monotonic()
+            try:
+                async with httpx.AsyncClient(timeout=4.0) as hc:
+                    r = await hc.get(up.endpoint("/models"), headers=up.headers())
+                latency = int((time.monotonic() - t0) * 1000)
+                reachable = r.status_code < 400
+                if not reachable:
+                    err = f"HTTP {r.status_code}"
+            except Exception as exc:
+                reachable = False
+                err = str(exc)[:160]
+        return UpstreamOut(
+            name=up.name, base_url=up.base_url, enabled=up.enabled,
+            model_count=len(up.models), last_error=err,
+            configured=configured, reachable=reachable, latency_ms=latency,
         )
+
+    results = await asyncio.gather(*[probe(u) for u in enabled_upstreams()], return_exceptions=True)
+    for r in results:
+        if isinstance(r, UpstreamOut):
+            out.append(r)
     return out
 
 
 @router.get("/health")
 def health():
+    meta = public_meta()
+    ups = []
+    for up in enabled_upstreams():
+        has_key = bool(up.api_key or up.name == "dsh")
+        ups.append({
+            "name": up.name,
+            "enabled": bool(up.enabled and has_key),
+            "has_key": has_key,
+            "configured": has_key,
+            "model_count": len(up.models),
+            "last_error": up.last_error,
+            "base_url": up.base_url,
+        })
+    ok = any(u["enabled"] for u in ups)
     return {
-        "status": "ok",
-        "upstreams": [
-            {
-                "name": up.name,
-                "enabled": up.enabled,
-                "has_key": bool(up.api_key),
-                "base_url": up.base_url,
-            }
-            for up in enabled_upstreams()
-        ],
-        "daily_checkin_amount": settings.DAILY_CHECKIN_AMOUNT,
-        "terms": settings.TERMS_TEXT,
+        "ok": ok,
+        "status": "ok" if ok else "degraded",
+        "version": APP_VERSION,
+        "brand": BRAND,
+        "meta": meta,
+        "upstreams": ups,
+        "daily_checkin_amount": meta["daily_checkin_amount"],
+        "terms": meta["terms"],
         "terms_accepted_required": True,
+        "features": ["openai-chat", "anthropic-messages", "streaming", "multi-upstream", "daily-checkin", "redeem-codes", "key-quotas"],
     }
 
 
@@ -478,33 +707,35 @@ def admin_stats(db: Session = Depends(get_db)):
 
 @admin_router.get("/users")
 def admin_users(
-    db: Session = Depends(get_db), limit: int = 50, offset: int = 0
+    db: Session = Depends(get_db), limit: int = 50, offset: int = 0, q: Optional[str] = None
 ):
-    rows = (
-        db.query(User)
-        .order_by(User.id.desc())
-        .offset(max(offset, 0))
-        .limit(min(limit, 200))
-        .all()
-    )
-    return [
-        {
-            "id": u.id,
-            "username": u.username,
-            "email": u.email,
-            "balance": float(u.balance),
-            "is_active": u.is_active,
-            "created_at": u.created_at.isoformat() if u.created_at else None,
-        }
-        for u in rows
-    ]
+    query = db.query(User)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(User.username.ilike(like), User.email.ilike(like)))
+    rows = query.order_by(User.id.desc()).offset(max(offset, 0)).limit(min(limit, 200)).all()
+    total = query.count()
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": u.id,
+                "username": u.username,
+                "email": u.email,
+                "balance": float(u.balance),
+                "is_active": u.is_active,
+                "created_at": u.created_at.isoformat() if u.created_at else None,
+            }
+            for u in rows
+        ],
+    }
 
 
 @admin_router.post("/users/{user_id}/balance")
 def admin_adjust_balance(
     user_id: int, data: dict, db: Session = Depends(get_db)
 ):
-    """调整余额：body {"delta": 5} 加 5 元，负数扣减。"""
+    """调整余额：body {"delta": 5, "note": "..."} 加 5 元，负数扣减。"""
     try:
         delta = Decimal(str(data.get("delta")))
     except (TypeError, ValueError):
@@ -512,14 +743,14 @@ def admin_adjust_balance(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    user.balance = Decimal(str(user.balance)) + delta
-    db.commit()
-    return {"id": user.id, "balance": float(user.balance)}
+    if float(user.balance) + float(delta) < 0:
+        raise HTTPException(status_code=400, detail="扣减后余额不能为负")
+    bal = add_balance(db, user_id, delta, kind="admin", note=str(data.get("note") or "管理员调账")[:255])
+    return {"id": user.id, "balance": float(bal)}
 
 
 @admin_router.post("/users/{user_id}/status")
 def admin_set_status(user_id: int, data: dict, db: Session = Depends(get_db)):
-    """停用/启用账号：body {"is_active": false}。停用后登录与推理全部拒绝。"""
     is_active = bool(data.get("is_active", True))
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -530,28 +761,76 @@ def admin_set_status(user_id: int, data: dict, db: Session = Depends(get_db)):
 
 
 @admin_router.get("/usage")
-def admin_usage(db: Session = Depends(get_db), limit: int = 100):
-    rows = (
-        db.query(UsageLog)
-        .order_by(UsageLog.id.desc())
-        .limit(min(limit, 500))
-        .all()
-    )
+def admin_usage(db: Session = Depends(get_db), limit: int = 100, user_id: Optional[int] = None, model: Optional[str] = None):
+    q = db.query(UsageLog)
+    if user_id:
+        q = q.filter(UsageLog.user_id == user_id)
+    if model:
+        q = q.filter(UsageLog.model == model)
+    rows = q.order_by(UsageLog.id.desc()).limit(min(limit, 500)).all()
     return [
         {
-            "id": r.id,
-            "user_id": r.user_id,
-            "alias": r.alias,
-            "model": r.model,
-            "upstream": r.upstream,
-            "prompt_tokens": r.prompt_tokens,
-            "completion_tokens": r.completion_tokens,
-            "cost": float(r.cost),
+            "id": r.id, "user_id": r.user_id, "alias": r.alias, "model": r.model,
+            "upstream": r.upstream, "upstream_model": r.upstream_model,
+            "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
+            "total_tokens": r.total_tokens, "cost": float(r.cost), "latency_ms": r.latency_ms,
+            "status": r.status, "request_id": r.request_id,
             "ip_address": r.ip_address,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
         for r in rows
     ]
+
+
+@admin_router.get("/redeem-codes")
+def admin_list_redeem_codes(db: Session = Depends(get_db)):
+    rows = db.query(RedeemCode).order_by(RedeemCode.id.desc()).limit(200).all()
+    return [
+        {
+            "id": r.id, "code": r.code, "amount": float(r.amount), "max_uses": r.max_uses,
+            "used_count": r.used_count, "enabled": r.enabled, "note": r.note,
+            "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@admin_router.post("/redeem-codes")
+def admin_create_redeem_code(data: RedeemCodeCreate, db: Session = Depends(get_db)):
+    code = (data.code or "").strip().upper() or ("XK-" + secrets.token_hex(4).upper())
+    if db.query(RedeemCode).filter(RedeemCode.code == code).first():
+        raise HTTPException(status_code=409, detail="兑换码已存在")
+    expires_at = datetime.utcnow() + timedelta(days=data.expires_in_days) if data.expires_in_days else None
+    row = RedeemCode(
+        code=code, amount=Decimal(str(data.amount)), max_uses=data.max_uses,
+        expires_at=expires_at, note=data.note,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "code": row.code, "amount": float(row.amount), "max_uses": row.max_uses, "used_count": row.used_count, "enabled": row.enabled, "expires_at": row.expires_at.isoformat() if row.expires_at else None}
+
+
+@admin_router.delete("/redeem-codes/{code_id}")
+def admin_delete_redeem_code(code_id: int, db: Session = Depends(get_db)):
+    row = db.query(RedeemCode).filter(RedeemCode.id == code_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="兑换码不存在")
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
+
+
+@admin_router.get("/settings")
+def admin_get_settings():
+    return {"settings": get_runtime(), "spec": {k: {"default": v[0], "type": v[1], "description": v[2]} for k, v in __import__("app.runtime", fromlist=["SPEC"]).SPEC.items()}}
+
+
+@admin_router.put("/settings")
+def admin_put_settings(data: Dict[str, Any], db: Session = Depends(get_db)):
+    updated = update_runtime(db, data)
+    return {"settings": updated}
 
 
 app.include_router(admin_router)
@@ -563,6 +842,21 @@ app.mount("/static", StaticFiles(directory="app/static", html=True), name="stati
 
 @app.get("/", response_class=HTMLResponse)
 def index():
+    """默认工作台：优先新版门户（site/index.html），否则回退单文件面板。"""
+    import os
+
+    site_index = "site/index.html"
+    if os.path.exists(site_index):
+        with open(site_index, encoding="utf-8") as f:
+            return HTMLResponse(content=f.read())
+    with open("app/static/panel.html", encoding="utf-8") as f:
+        html = f.read()
+    html = html.replace("{{PREFIX}}", settings.API_PREFIX).replace("{{BRAND}}", BRAND)
+    return HTMLResponse(content=html)
+
+
+@app.get("/panel", response_class=HTMLResponse)
+def legacy_panel():
     with open("app/static/panel.html", encoding="utf-8") as f:
         html = f.read()
     html = html.replace("{{PREFIX}}", settings.API_PREFIX).replace("{{BRAND}}", BRAND)

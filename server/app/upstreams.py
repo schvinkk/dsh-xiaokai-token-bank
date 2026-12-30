@@ -331,11 +331,108 @@ async def sync_all_models() -> Dict[str, List[str]]:
 
 
 def compute_cost(upstream: Upstream, prompt_tokens: int, completion_tokens: int) -> Decimal:
+    from app.runtime import get_runtime
+
+    rt = get_runtime()
+    price_in = rt.get("price_in", upstream.price_in)
+    price_out = rt.get("price_out", upstream.price_out)
     cost = (
-        Decimal(prompt_tokens) / Decimal(1000) * Decimal(str(upstream.price_in))
-        + Decimal(completion_tokens) / Decimal(1000) * Decimal(str(upstream.price_out))
+        Decimal(prompt_tokens) / Decimal(1000) * Decimal(str(price_in))
+        + Decimal(completion_tokens) / Decimal(1000) * Decimal(str(price_out))
     )
-    return max(cost, Decimal(str(settings.MIN_CHARGE))).quantize(Decimal("0.000001"))
+    min_charge = Decimal(str(rt.get("min_charge", 0.001)))
+    return max(cost, min_charge).quantize(Decimal("0.000001"))
+
+
+def infer_provider(model: str) -> Optional[str]:
+    """裸模型名（未命中别名）时按各上游模型表推断归属，避免把模型盲发给第一个上游。"""
+    for up in enabled_upstreams():
+        if not (up.api_key or up.name == "dsh"):
+            continue
+        if model in up.models:
+            return up.name
+    return None
+
+
+def _sync_model_meta() -> dict:
+    try:
+        return __import__("app.runtime", fromlist=["get_runtime"]).get_runtime()
+    except Exception:
+        return {}
+
+
+def model_tags(alias: str, upstream_model: str = "") -> List[str]:
+    s = (alias + " " + upstream_model).lower()
+    tags: List[str] = []
+    if any(k in s for k in ("reason", "thinking", "o3", "opus", "r1", "ultra")):
+        tags.append("reasoning")
+    if any(k in s for k in ("vl", "vision", "minicpm-v", "gemini", "omni", "super-vl")):
+        tags.append("vision")
+    if any(k in s for k in ("coder", "code", "laguna")):
+        tags.append("coding")
+    if any(k in s for k in ("flash", "mini", "nano", "lightning", "air", "bolt", "e4b", "4b")):
+        tags.append("fast")
+    if not tags:
+        tags.append("general")
+    return tags
+
+
+def _pretty_name(alias: str) -> str:
+    if alias.startswith("xkb-"):
+        alias = alias[4:]
+    return " ".join(part.upper() if len(part) <= 3 else part.capitalize() for part in alias.split("-"))
+
+
+def model_catalog() -> List[dict]:
+    """品牌模型市场目录（带能力标签、线路、价格与可用状态）。"""
+    from app.runtime import get_runtime
+
+    rt = get_runtime()
+    price_in = float(rt.get("price_in", 0.0))
+    price_out = float(rt.get("price_out", 0.0))
+    health = alias_health()
+    probes = {}
+    try:
+        from app.probe import probe_results
+
+        probes = probe_results()
+    except Exception:
+        pass
+    out: List[dict] = []
+    for alias, target in settings.aliases.items():
+        provider, actual = effective_target(alias)
+        up = registry.get(provider) if provider else None
+        h = health.get(alias, {})
+        p = probes.get(alias) or {}
+        if p.get("ok") == "false" or h.get("status") in ("missing", "unreachable"):
+            status = "unavailable"
+        elif h.get("status") == "fallback":
+            status = "degraded"
+        else:
+            status = "available"
+        desc_bits = ["品牌路由模型"]
+        if h.get("status") == "fallback":
+            desc_bits.append("目标模型已下线，自动降级到同族可用模型")
+        out.append(
+            {
+                "id": alias,
+                "name": _pretty_name(alias),
+                "object": "model",
+                "owned_by": str(provider or "auto"),
+                "provider": str(provider or "auto"),
+                "provider_label": {"nvidia": "NVIDIA", "amd": "AMD Radeon", "dsh": "DSH 本机", "deepseek": "DeepSeek", "zhipu": "智谱", "qwen": "通义千问", "openrouter": "OpenRouter"}.get(str(provider), str(provider or "")),
+                "upstream_model": actual,
+                "original_model": target,
+                "tags": model_tags(alias, actual),
+                "status": status,
+                "is_alias": True,
+                "price_in": price_in,
+                "price_out": price_out,
+                "description": " · ".join(desc_bits),
+                "capabilities": {"chat": True, "stream": bool(up and up.api_key or provider == "dsh"), "reasoning": bool(up and up.supports_reasoning), "vision": "vision" in model_tags(alias, actual)},
+            }
+        )
+    return out
 
 
 def alias_table() -> Dict[str, Dict[str, str]]:

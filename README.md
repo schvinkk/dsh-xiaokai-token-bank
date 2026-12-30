@@ -2,13 +2,20 @@
 
 ![DSH 小K 模型中转站横幅](docs/assets/banner.png)
 
-> **一个仓库，两种能力**：把 DSH 已配置的模型暴露成标准 OpenAI / Anthropic API；同时提供一套多用户 AI 中转站（注册、API Key、余额计费、用量统计、多上游路由）。
+> **一个仓库，两种形态**：① **DSH 插件**——把 DSH 已配置的模型共享为本机 / 局域网 / 公网可用的 OpenAI + Anthropic API；② **独立中转站**——FastAPI 后端 + 全新门户站点，聚合 NVIDIA、AMD Radeon、本机 DSH 线路，支持多用户、Key 级额度、签到、兑换码、管理后台与按 Token 计费。（v1.0.0）
 
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-0.2.x%20--%200.4.x-6E56CF.svg)](https://github.com/deepseek-ai)
 [![node](https://img.shields.io/badge/Node-%E2%89%A520-339933.svg)](package.json)
 [![OpenAI Compatible](https://img.shields.io/badge/OpenAI-compatible-10A37F.svg)](#接口一览)
 [![Anthropic Compatible](https://img.shields.io/badge/Anthropic-compatible-D97757.svg)](#接口一览)
+
+## v1.0.0 新增
+
+- **新版中转站门户**（`server/site/`）：总览、模型广场、在线对话（流式/Markdown）、API Key、用量统计（图表 + CSV）、额度中心、接入文档（8 个客户端预设）、服务状态、管理后台；深浅主题、移动端适配、支持 `embed.html?embed=1` 嵌入。
+- **Anthropic 兼容**：`/v1/messages`（含流式与 tool_use）与 `/v1/messages/count_tokens`，Claude Code 可直接接入。
+- **运营能力**：Key 额度上限 / 有效期 / 模型白名单、兑换码、交易流水、动态调价与公告、管理员用户管理。
+- **安全加固**：插件管理端点仅本机回环可访问；中转地址可通过 `DSH_RELAY_URL` 等环境变量配置；CI 不再容忍失败步骤。
 
 ## 亮点
 

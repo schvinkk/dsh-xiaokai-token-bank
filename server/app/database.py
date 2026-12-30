@@ -43,6 +43,15 @@ _SQLITE_EXTRA_COLUMNS = {
     "llm_usage_logs": {
         "alias": "TEXT NOT NULL DEFAULT ''",
         "upstream": "TEXT NOT NULL DEFAULT ''",
+        "upstream_model": "TEXT NOT NULL DEFAULT ''",
+        "latency_ms": "INTEGER NOT NULL DEFAULT 0",
+        "status": "TEXT NOT NULL DEFAULT 'ok'",
+        "request_id": "TEXT NOT NULL DEFAULT ''",
+    },
+    "llm_api_keys": {
+        "quota": "NUMERIC(12, 6)",
+        "used": "NUMERIC(12, 6) NOT NULL DEFAULT 0",
+        "allowed_models": "TEXT NOT NULL DEFAULT ''",
     },
 }
 

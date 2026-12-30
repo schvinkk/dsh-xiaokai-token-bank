@@ -38,8 +38,8 @@ window.__ModuleLoader__.load({
     const NS2 = 'modelGatewaySidebar'
 
 
-    const RELAY_SITE = 'https://schvinkk.github.io/xiaokai-useful-box/#/llmproxy'
-    const RELAY_API = 'https://kcbnsjcrhnekkltdxuhi.supabase.co/functions/v1/ai-auth'
+    let RELAY_SITE = window.__XKB_RELAY_SITE__ || 'https://schvinkk.github.io/xiaokai-useful-box/#/llmproxy'
+    let RELAY_API = window.__XKB_RELAY_API__ || 'https://kcbnsjcrhnekkltdxuhi.supabase.co/functions/v1/ai-auth'
 
     const en2 = {
       title: 'Model Gateway', subtitle: 'Local gateway & public relay',
@@ -116,7 +116,12 @@ window.__ModuleLoader__.load({
       const loadLocal = useCallback(async () => {
         try {
           const r = await fetch(gw('/info'))
-          if (r.ok) setInfo(await r.json())
+          if (r.ok) {
+            const data = await r.json()
+            if (data.relayUrl) RELAY_API = String(data.relayUrl).replace(/\/+$/, '')
+            if (data.relaySiteUrl) RELAY_SITE = String(data.relaySiteUrl)
+            setInfo(data)
+          }
         } catch (e) { setInfo(null) }
         try {
           const r = await fetch(gw('/info/usage?days=7'))

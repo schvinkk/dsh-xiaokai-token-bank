@@ -8,8 +8,10 @@ from pydantic import BaseModel, Field, field_serializer
 class DecimalOut(BaseModel):
     """把 Decimal 安全转成 float 输出。"""
 
-    @field_serializer("balance", "cost", "amount", check_fields=False)
+    @field_serializer("balance", "cost", "amount", "used", "quota", "balance_after", check_fields=False)
     def _ser(self, v, _info):
+        if v is None:
+            return None
         return float(v) if isinstance(v, Decimal) else v
 
 
@@ -17,7 +19,6 @@ class UserRegister(BaseModel):
     username: str = Field(min_length=3, max_length=32)
     email: str = Field(min_length=5, max_length=128)
     password: str = Field(min_length=6, max_length=128)
-    # 必须显式接受服务条款（仅供学习参考、禁止盈利性使用）
     accept_terms: bool = False
 
 
@@ -26,12 +27,17 @@ class UserLogin(BaseModel):
     password: str
 
 
-class TokenOut(BaseModel):
+class TokenOut(DecimalOut):
     api_key: str
     prefix: str
     user_id: int
     username: str
     terms: str = ""
+    key_id: Optional[int] = None
+    balance: Optional[float] = None
+    expires_at: Optional[datetime] = None
+    quota: Optional[float] = None
+    allowed_models: str = ""
 
 
 class UserOut(DecimalOut):
@@ -46,13 +52,17 @@ class UserOut(DecimalOut):
         from_attributes = True
 
 
-class ApiKeyOut(BaseModel):
+class ApiKeyOut(DecimalOut):
     id: int
     prefix: str
     name: str
     is_active: bool
     created_at: datetime
     last_used: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    quota: Optional[float] = None
+    used: float = 0.0
+    allowed_models: str = ""
 
     class Config:
         from_attributes = True
@@ -63,11 +73,27 @@ class UsageOut(DecimalOut):
     model: str
     alias: Optional[str] = None
     upstream: Optional[str] = None
+    upstream_model: Optional[str] = None
     endpoint: str
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
     cost: float
+    latency_ms: Optional[int] = 0
+    status: Optional[str] = "ok"
+    request_id: Optional[str] = ""
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class TransactionOut(DecimalOut):
+    id: int
+    kind: str
+    amount: float
+    balance_after: float
+    note: str = ""
     created_at: datetime
 
     class Config:
@@ -81,11 +107,14 @@ class SignInOut(DecimalOut):
     message: str
 
 
-class BalanceOut(BaseModel):
+class BalanceOut(DecimalOut):
     balance: float
     daily_checkin_amount: float
     price_in: float
     price_out: float
+    signed_in_today: bool = False
+    key_quota_total: Optional[float] = None
+    key_quota_used: Optional[float] = None
 
 
 class UpstreamOut(BaseModel):
@@ -94,6 +123,45 @@ class UpstreamOut(BaseModel):
     enabled: bool
     model_count: int
     last_error: str = ""
+    configured: bool = False
+    reachable: Optional[bool] = None
+    latency_ms: Optional[int] = None
+
+
+class RedeemRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+class KeyCreate(BaseModel):
+    name: Optional[str] = Field(default="default", max_length=64)
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    quota: Optional[float] = Field(default=None, ge=0, le=1000000)
+    allowed_models: Optional[str] = ""
+
+
+class KeyPatch(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=64)
+    is_active: Optional[bool] = None
+    quota: Optional[float] = Field(default=None, ge=0, le=1000000)
+    allowed_models: Optional[str] = None
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+
+class RedeemCodeCreate(BaseModel):
+    code: Optional[str] = None
+    amount: float = Field(gt=0, le=100000)
+    max_uses: int = Field(default=1, ge=1, le=100000)
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    note: str = Field(default="", max_length=160)
+
+
+class AdminBalanceAdjust(BaseModel):
+    delta: float
+    note: str = "管理员调账"
+
+
+class AdminStatusUpdate(BaseModel):
+    is_active: bool
 
 
 class ChatCompletionRequest(BaseModel):
