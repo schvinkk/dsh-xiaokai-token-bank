@@ -66,7 +66,7 @@ from app.upstreams import (
     sync_all_models,
 )
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 
 app = FastAPI(
     title="XiaoK Token Bank",
@@ -77,7 +77,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=True,
+    # 浏览器规范：allow_origins=["*"] 时不允许携带凭证；仅显式列出来源时才开启 Cookie/Authorization 凭证模式
+    allow_credentials="*" not in settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["X-Request-Id", "X-Upstream", "X-Upstream-Model", "X-Cost", "X-Balance-Remaining"],

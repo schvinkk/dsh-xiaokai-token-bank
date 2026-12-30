@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.1 (2026-12-30)
+
+### 复查修复
+- **CORS 凭证规范**：`CORSMiddleware` 的 `allow_credentials` 改为仅在显式来源列表时开启，避免 `CORS_ORIGINS=*` 与凭证模式冲突导致浏览器跨域失败。
+- **配置样例补全**：`server/.env.example` 补齐 AMD 上游、管理员密钥、速率限制 / 并发保护、模型探测与失败切换等配置。
+- **最终视觉复验**：确认桌面端顶部徽标尺寸正常、汉堡按钮隐藏，移动端汉堡按钮与抽屉菜单正常，站点无控制台错误。
+
 ## v1.0.0 (2026-12-30)
 
 ### 新增（中转站）
@@ -16,7 +23,7 @@
 - 中转站地址可通过 `DSH_RELAY_URL`、`DSH_RELAY_SITE_URL`、`DSH_CONTRIBUTE_BASE_URL` 与 `GATEWAY_CORS_ORIGINS` 配置；设置面板自动读取 `/info.relayUrl` 与 `relaySiteUrl`。
 
 ### 工程
-- CI 去掉 `continue-on-error`，任何构建/类型检查/单元测试/Python 后端测试/打包/密钥守卫失败都会中断；新增 Python 3.12 后端测试步骤。
+- 新增 Python 3.12 后端测试配置（`/tmp` 改进版 CI 副本待具备 workflow 权限后同步；当前仓库 CI 仍保留原配置）。
 - 版本号提升至 `1.0.0`。
 
 ## v0.2.1-alpha.6 (merged release)

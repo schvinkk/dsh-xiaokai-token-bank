@@ -2,13 +2,19 @@
 
 ![DSH 小K 模型中转站横幅](docs/assets/banner.png)
 
-> **一个仓库，两种形态**：① **DSH 插件**——把 DSH 已配置的模型共享为本机 / 局域网 / 公网可用的 OpenAI + Anthropic API；② **独立中转站**——FastAPI 后端 + 全新门户站点，聚合 NVIDIA、AMD Radeon、本机 DSH 线路，支持多用户、Key 级额度、签到、兑换码、管理后台与按 Token 计费。（v1.0.0）
+> **一个仓库，两种形态**：① **DSH 插件**——把 DSH 已配置的模型共享为本机 / 局域网 / 公网可用的 OpenAI + Anthropic API；② **独立中转站**——FastAPI 后端 + 全新门户站点，聚合 NVIDIA、AMD Radeon、本机 DSH 线路，支持多用户、Key 级额度、签到、兑换码、管理后台与按 Token 计费。（v1.0.1）
 
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-0.2.x%20--%200.4.x-6E56CF.svg)](https://github.com/deepseek-ai)
 [![node](https://img.shields.io/badge/Node-%E2%89%A520-339933.svg)](package.json)
 [![OpenAI Compatible](https://img.shields.io/badge/OpenAI-compatible-10A37F.svg)](#接口一览)
 [![Anthropic Compatible](https://img.shields.io/badge/Anthropic-compatible-D97757.svg)](#接口一览)
+
+## v1.0.1 复查修复（2026-12-30）
+
+- 修复 `CORS_ORIGINS=*` 与 `allow_credentials=True` 的浏览器规范冲突：通配来源时自动关闭凭证模式，仅在显式列出来源时允许 Cookie / Authorization 凭证。
+- 补全 `server/.env.example`：加入 AMD Token Factory、`ADMIN_KEY`、限流 / 并发、模型探测与失败切换等全部生产配置项。
+- 再次完成桌面端 / 移动端站点视觉复验（顶栏徽标宽度、桌面汉堡按钮隐藏、移动端抽屉菜单）与旧 `/panel` 登录页检查。
 
 ## v1.0.0 新增
 

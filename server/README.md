@@ -1,4 +1,4 @@
-# 小 K 模型中转站 · FastAPI 后端（v1.0.0）
+# 小 K 模型中转站 · FastAPI 后端（v1.0.1）
 
 多上游大模型 API 中转：统一 OpenAI / Anthropic 接口，按 Token 计费，支持多用户、Key 级额度、签到、兑换码与管理后台。
 
