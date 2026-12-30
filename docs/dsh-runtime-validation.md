@@ -1,54 +1,87 @@
 # DSH Runtime Validation
 
-**Status: source-level alignment completed; real DSH end-to-end validation remains pending.**
+**Status: real DSH CLI installation, config composition, profile boot and local Gateway startup verified on 2026-12-30.**
 
-The adapter has been updated against the currently published DSH 0.3.x LLM contracts. This is not a substitute for loading the bundle in a real DSH profile.
+本次验证使用真实发布的 `@deepseek-ai/dsh@0.4.0-rc.2` 与 Node.js 24.24.0（DSH 0.4.x 的 Node 要求为 `^24.22.3 || >=26.13.1`），在全新的 `DSH_HOME` 中从 GitHub 直接安装本仓库，不依赖任何本地构建或 `allowBuilds` 授权。
 
-## Target compatibility
+## Verified environment
 
-| Component | Declared target |
+| Component | Tested version / value |
 | --- | --- |
-| DSH | >=0.3.0-alpha.1 <0.4.0 |
-| Node.js | ^24.22.3 || >=26.13.1 |
-| pnpm | 11.28.5 |
-| Bundle entry | root package.json → cordis.patch.yml |
-| Plugin injection | llm |
+| DSH | `@deepseek-ai/dsh@0.4.0-rc.2` (`dsh --version` → `0.4.0-rc.2`) |
+| Node.js | `v24.24.0` |
+| pnpm | `11.7.0`（DSH `dsh plugin` 内部调用） |
+| OS | Linux x64（云主机） |
+| Profile | 全新 `DSH_HOME` 下初始化 `web` profile |
+| Install source | `github:schvinkk/dsh-xiaokai-token-bank`（main 分支合并 `#2` 后） |
+| Bundle manifest | 根 `package.json` → `dsh.bundle.patch: ./cordis.patch.yml` |
+| Plugin entry | `packages/dsh-plugin/lib/index.js`，`inject = ["llm"]` |
 
-## Source-level contract alignment
+## Verified flow
 
-- listProviders() returns provider metadata with stable IDs.
-- listModels(provider) returns model entries with provider, id, name and optional description/modalities.
-- stream(options) accepts provider, model, RequestMessage history, optional system/tools/temperature/maxTokens/stop/signal.
-- User request inputs may be identity-free; durable system/developer/assistant/tool messages carry IDs and source metadata.
-- Stream chunks include block-start, text-delta, reasoning-delta, tool-call-delta, block-end, usage and terminal finish.
-- Finish reasons are discriminated objects; error and aborted finishes carry a failure.
-- Tool schemas use name, description and parameters.
-- Message content uses structured blocks; image and file blocks refer to durable attachment objects.
+1. **GitHub 直装成功，无需构建授权**：
 
-## Real installation checklist
+   ```sh
+   dsh plugin --profile web add github:schvinkk/dsh-xiaokai-token-bank
+   ```
 
-- [ ] Install with dsh plugin --profile <profile> add github:schvinkk/dsh-model-gateway.
-- [ ] If pnpm blocks the Git dependency prepare script, allow the exact package key it reports and retry.
-- [ ] Set independent GATEWAY_API_KEYS and DSH_ADAPTER_TOKEN in the DSH process environment.
-- [ ] Start the profile and confirm the bundle loads without plugin lifecycle errors.
-- [ ] Confirm the Gateway binds to 127.0.0.1:8787.
-- [ ] Confirm the Adapter binds to 127.0.0.1:8788.
-- [ ] Confirm GET /ready returns HTTP 200.
-- [ ] Confirm GET /v1/models includes all expected providers/models.
-- [ ] Complete one OpenAI non-stream text request.
-- [ ] Complete one OpenAI streaming request and verify literal data: [DONE].
-- [ ] Complete one Anthropic non-stream text request.
-- [ ] Complete one Anthropic streaming request and verify event order.
-- [ ] Complete one tool call through a client that executes the returned tool and submits its result.
-- [ ] Verify invalid Gateway keys and Adapter tokens are rejected.
-- [ ] Verify closing/restarting DSH closes/restarts both local servers.
-- [ ] Verify client disconnect cancellation for at least one provider.
+   结果：退出码 0，6.4 秒完成；`profiles/web/package.json` 的 `dsh.profile.bundles` 自动追加 `@schvinkk/dsh-xiaokai-token-bank`。不再出现 `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`（v2.0.1 及以前因 `prepare` 脚本触发）。
+
+2. **组合配置包含组合包层**：
+
+   ```sh
+   dsh --profile web --dump-config
+   ```
+
+   输出包含：
+
+   ```yaml
+   # == @schvinkk/dsh-xiaokai-token-bank
+   - id: dsh-xiaokai-token-bank
+     name: '@schvinkk/dsh-xiaokai-token-bank'
+   ```
+
+3. **`dsh web` 真实启动，插件生命周期无报错**：
+
+   ```sh
+   dsh --profile web --no-open --port 18445
+   ```
+
+   - DSH Web 正常输出访问地址；
+   - 插件在 profile 根目录自动生成 `profiles/web/.env`（权限 `0600`，含 64 位随机 Gateway API Key 与 Adapter Token）；
+   - 日志出现 `DSH Model Gateway listening on http://0.0.0.0:8787`；
+   - 无插件启动异常或未处理 Promise 拒绝。
+
+4. **网关与 Adapter 就绪**：
+
+   ```sh
+   curl -H "Authorization: Bearer <GATEWAY_API_KEYS 第一项>" http://127.0.0.1:8787/ready
+   ```
+
+   返回：
+
+   ```json
+   {"status":"ready","adapter":{"status":"connected","providers":2,"models":0}}
+   ```
+
+   - 无 Key 请求 `/v1/models` 返回 `401 invalid_api_key`（鉴权生效）；
+   - 带 Key 请求 `/v1/models` 返回 `200` 与 `{"object":"list","reasoning_efforts":["off","low","high","max"],"data":[]}`（全新 DSH 尚未配置模型，因此列表为空，符合预期）。
+
+## 尚未在本环境验证的项目
+
+以下项目需要真实配置好模型提供方的 DSH，留待发布后由持有凭据的维护者补充；在没有模型凭据的环境里不伪造通过结论：
+
+- 通过 Gateway 完成 OpenAI 非流式 / SSE 流式对话（`POST /v1/chat/completions`）；
+- 通过 Gateway 完成 Anthropic 非流式 / 流式对话（`POST /v1/messages`）；
+- 含工具调用的完整多轮请求；
+- 关闭 DSH 时 Adapter / Gateway 子服务的优雅关闭。
 
 ## Compatibility matrix
 
-| DSH version | OS | Node | Plugin load | Discovery | Text | SSE | Tools | Result |
+| DSH version | OS | Node | Plugin install | Config compose | Profile boot | Gateway ready | Text / SSE / Tools | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Not yet tested | — | — | Pending | Pending | Pending | Pending | Pending | No real DSH E2E run recorded |
+| 0.4.0-rc.2 | Linux x64 | 24.24.0 | Pass | Pass | Pass | Pass (`providers: 2`) | Pending real model | Install/load verified |
+| 0.2.x – 0.3.x | — | — | Source-level only | — | — | — | — | 未在本轮实测；`engines.dsh` 声明支持 |
 
 ## Reporting
 
