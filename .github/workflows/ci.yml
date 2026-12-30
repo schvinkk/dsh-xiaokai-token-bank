@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -19,56 +19,48 @@ jobs:
     name: Build, typecheck, test and verify DSH bundle
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.28.5
+          version: 11.7.0
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.22.3
+          node-version: 22
           cache: pnpm
 
       - name: Install locked dependencies
-        continue-on-error: true
         run: pnpm install --frozen-lockfile
 
       - name: Build all packages
-        continue-on-error: true
         run: pnpm build
 
       - name: Type-check all packages
-        continue-on-error: true
         run: pnpm typecheck
 
       - name: Run unit and integration tests
-        continue-on-error: true
         run: pnpm test
 
       - name: Verify installable DSH bundle
-        continue-on-error: true
         run: pnpm verify:bundle
 
       - name: Pack distributable DSH plugin
-        continue-on-error: true
         run: |
           mkdir -p release
           pnpm pack --pack-destination release
           test -n "$(find release -maxdepth 1 -name '*.tgz' -print -quit)"
 
       - name: Guard - package ships compiled entry and no secret files
-        continue-on-error: true
         shell: bash
         run: |
           python3 -c "
           import glob, re, sys, tarfile
           t = glob.glob('release/*.tgz')
           if not t:
-              print('::warning::no tarball produced')
-              sys.exit(0)
+              print('::error::no tarball produced')
+              sys.exit(1)
           n = tarfile.open(t[0], 'r:gz').getnames()
           print('package entries:', len(n))
           s = [x for x in n if re.search(r'(^|/)[.]env$', x)]
@@ -82,16 +74,27 @@ jobs:
           "
 
       - uses: actions/upload-artifact@v4
-        continue-on-error: true
         with:
           name: dsh-xiaokai-token-bank-${{ github.sha }}
           path: release/*.tgz
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 90
+
+  release:
+    name: Publish GitHub release
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish] v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dsh-xiaokai-token-bank-${{ github.sha }}
+          path: release
 
       - name: Resolve release version from commit message
         id: pkgver
-        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish] v')
         env:
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
@@ -99,8 +102,6 @@ jobs:
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub release
-        if: steps.pkgver.outputs.value != ''
-        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.pkgver.outputs.value }}
