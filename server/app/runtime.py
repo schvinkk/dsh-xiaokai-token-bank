@@ -18,6 +18,8 @@ SPEC: Dict[str, tuple] = {
     "min_charge": (settings.MIN_CHARGE, "float", "单次最低扣费"),
     "daily_checkin_amount": (settings.DAILY_CHECKIN_AMOUNT, "float", "每日签到额度"),
     "new_user_bonus": (settings.NEW_USER_BONUS, "float", "新用户注册赠送"),
+    "invite_bonus": (settings.INVITE_BONUS, "float", "邀请好友奖励（双方各得）"),
+    "registration_enabled": (True, "bool", "是否开放新用户注册"),
     "terms": (settings.TERMS_TEXT, "str", "服务条款"),
 }
 
@@ -102,6 +104,8 @@ def public_meta() -> Dict[str, Any]:
         "terms": rt["terms"],
         "daily_checkin_amount": float(rt["daily_checkin_amount"]),
         "new_user_bonus": float(rt["new_user_bonus"]),
+        "invite_bonus": float(rt.get("invite_bonus", 0)),
+        "registration_enabled": bool(rt.get("registration_enabled", True)),
         "price_in": float(rt["price_in"]),
         "price_out": float(rt["price_out"]),
         "min_charge": float(rt["min_charge"]),

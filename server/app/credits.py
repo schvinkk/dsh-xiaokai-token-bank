@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -51,17 +51,35 @@ def deduct_balance(db: Session, user_id: int, amount) -> bool:
     return True
 
 
+def _utc_today():
+    return datetime.utcnow().date()
+
+
+def signin_stats(db: Session, user_id: int) -> dict:
+    """签到统计：连续天数、本月签到日期、是否今日已签。"""
+    rows = db.query(SignInLog).filter(SignInLog.user_id == user_id).order_by(SignInLog.created_at.asc()).all()
+    days = sorted({r.created_at.date() for r in rows})
+    day_set = set(days)
+    today = _utc_today()
+    signed_today = today in day_set
+    cursor = today if signed_today else today - timedelta(days=1)
+    streak = 0
+    while cursor in day_set:
+        streak += 1
+        cursor = cursor - timedelta(days=1)
+    month_prefix = today.strftime("%Y-%m")
+    month_dates = [d.isoformat() for d in days if d.strftime("%Y-%m") == month_prefix]
+    return {
+        "signed_in_today": signed_today,
+        "checkin_streak": streak,
+        "checkin_month_count": len(month_dates),
+        "checkin_dates": month_dates,
+        "total_days": len(days),
+    }
+
+
 def can_signin_today(db: Session, user_id: int) -> bool:
-    today = date.today()
-    log = (
-        db.query(SignInLog)
-        .filter(SignInLog.user_id == user_id)
-        .order_by(SignInLog.created_at.desc())
-        .first()
-    )
-    if not log:
-        return True
-    return log.created_at.date() != today
+    return not signin_stats(db, user_id)["signed_in_today"]
 
 
 def signin(db: Session, user_id: int):
@@ -70,11 +88,13 @@ def signin(db: Session, user_id: int):
 
     if not can_signin_today(db, user_id):
         user = db.query(User).filter(User.id == user_id).first()
+        stats = signin_stats(db, user_id)
         return SignInOut(
             success=False,
             amount=0.0,
             balance=float(_dec(user.balance) if user else 0),
             message="今天已经签过到了，明天再来",
+            streak=stats["checkin_streak"],
         )
 
     amount = Decimal(str(get_runtime().get("daily_checkin_amount", 0)))
@@ -86,11 +106,13 @@ def signin(db: Session, user_id: int):
     bal = _dec(user.balance) if user else Decimal("0")
     db.add(Transaction(user_id=user_id, kind="signin", amount=amount, balance_after=bal, note="每日签到"))
     db.commit()
+    stats = signin_stats(db, user_id)
     return SignInOut(
         success=True,
         amount=float(amount),
         balance=float(bal),
         message=f"签到成功，获得 {float(amount):g} 元额度",
+        streak=stats["checkin_streak"],
     )
 
 

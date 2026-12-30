@@ -25,6 +25,7 @@ from app.credits import charge_and_record
 from app.database import SessionLocal
 from app.models import ApiKey, User
 from app.ratelimit import limiter
+from app.sessions import password_fingerprint, verify_session_token
 from app.upstreams import (
     Upstream,
     candidate_upstreams,
@@ -84,6 +85,40 @@ def get_proxy_context(authorization: Optional[str], x_api_key: Optional[str]) ->
         raise HTTPException(status_code=401, detail="Missing API key")
     db = SessionLocal()
     try:
+        if api_key.startswith("xkb_sess_"):
+            # 工作台在线对话使用登录会话令牌，无需把 API Key 明文放进浏览器；
+            # 用量记在账号最早启用且未过期的 Key 上，仍受余额 / Key 额度约束。
+            payload = verify_session_token(api_key)
+            if not payload:
+                raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
+            user = db.query(User).filter(User.id == int(payload.get("uid") or 0)).first()
+            if not user:
+                raise HTTPException(status_code=404, detail="User not found")
+            if not user.is_active:
+                raise HTTPException(status_code=403, detail="账号已被停用")
+            if payload.get("pw") != password_fingerprint(user.password_hash):
+                raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+            now = datetime.utcnow()
+            key = (
+                db.query(ApiKey)
+                .filter(
+                    ApiKey.user_id == user.id,
+                    ApiKey.is_active == True,  # noqa: E712
+                    (ApiKey.expires_at.is_(None)) | (ApiKey.expires_at > now),
+                )
+                .order_by(ApiKey.id.asc())
+                .first()
+            )
+            if not key:
+                raise HTTPException(status_code=403, detail="你还没有可用的 API Key，请先在「API Key」页面新建或启用一把")
+            if float(user.balance) <= 0:
+                raise HTTPException(status_code=402, detail="额度已用尽，请签到或兑换额度后再试")
+            if key.quota is not None and float(key.used) >= float(key.quota):
+                raise HTTPException(status_code=402, detail="该 API Key 的额度已用尽，请新建 Key 或提高额度")
+            allowed = {m.strip() for m in (key.allowed_models or "").split(",") if m.strip()}
+            key.last_used = now
+            db.commit()
+            return ProxyContext(key.user_id, key.id, allowed, float(user.balance))
         key = verify_api_key(db, api_key)
         if not key:
             raise HTTPException(status_code=401, detail="Invalid API key")

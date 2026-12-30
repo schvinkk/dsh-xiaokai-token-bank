@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 import json
 import secrets
 import time
@@ -9,7 +11,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session
@@ -20,12 +22,14 @@ from app.auth import (
     generate_api_key,
     get_user_by_email,
     get_user_by_username,
+    hash_password,
     verify_api_key,
+    verify_password,
 )
 from app.config import BRAND, settings
-from app.credits import add_balance, can_signin_today, get_user_balance, signin
+from app.credits import add_balance, can_signin_today, get_user_balance, signin, signin_stats
 from app.database import SessionLocal, get_db, init_db
-from app.models import ApiKey, RedeemCode, SignInLog, Transaction, UsageLog, User
+from app.models import ApiKey, RedeemCode, Referral, SignInLog, Transaction, UsageLog, User
 from app.proxy import (
     _extract_bearer,
     get_proxy_context,
@@ -43,6 +47,9 @@ from app.schemas import (
     BalanceOut,
     KeyCreate,
     KeyPatch,
+    PasswordChange,
+    ProfileUpdate,
+    RedeemCodeBatchCreate,
     RedeemCodeCreate,
     RedeemRequest,
     SignInOut,
@@ -53,6 +60,14 @@ from app.schemas import (
     UserLogin,
     UserOut,
     UserRegister,
+)
+from app.sessions import (
+    DEFAULT_TTL_SECONDS,
+    issue_session_token,
+    make_referral_code,
+    parse_referral_code,
+    password_fingerprint,
+    verify_session_token,
 )
 from app.upstreams import (
     alias_health,
@@ -66,7 +81,7 @@ from app.upstreams import (
     sync_all_models,
 )
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "2.0.0"
 
 app = FastAPI(
     title="XiaoK Token Bank",
@@ -138,10 +153,24 @@ def get_current_key(
     authorization: Optional[str] = Header(None),
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
 ) -> int:
-    """返回当前 API Key 的 user_id；校验 Key 过期、账号状态。"""
+    """返回当前用户 id：支持登录会话令牌（xkb_sess_*）与 API Key。
+
+    账户接口（/auth/*）两种凭证都接受；/v1/* 推理接口同样接受会话令牌，
+    方便登录后的在线对话直接调用，无需把 API Key 明文暴露给浏览器。
+    """
     api_key = _extract_key(authorization, x_api_key)
     db = SessionLocal()
     try:
+        if api_key.startswith("xkb_sess_"):
+            payload = verify_session_token(api_key)
+            if not payload:
+                raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
+            user = db.query(User).filter(User.id == int(payload.get("uid") or 0)).first()
+            if not user or not user.is_active:
+                raise HTTPException(status_code=403, detail="账号已被停用")
+            if payload.get("pw") != password_fingerprint(user.password_hash):
+                raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+            return user.id
         key = verify_api_key(db, api_key)
         if not key:
             raise HTTPException(status_code=401, detail="Invalid API key")
@@ -160,6 +189,9 @@ def get_current_key(
 
 @router.post("/auth/register")
 def register(data: UserRegister, db: Session = Depends(get_db)):
+    rt = get_runtime()
+    if not rt.get("registration_enabled", True):
+        raise HTTPException(status_code=403, detail="站点暂未开放新用户注册，请稍后再试")
     if not data.accept_terms:
         raise HTTPException(
             status_code=400,
@@ -169,12 +201,25 @@ def register(data: UserRegister, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="用户名已存在")
     if get_user_by_email(db, data.email):
         raise HTTPException(status_code=400, detail="邮箱已被注册")
+    referrer = None
+    if (data.ref or "").strip():
+        ref_uid = parse_referral_code(data.ref)
+        if ref_uid:
+            referrer = db.query(User).filter(User.id == ref_uid, User.is_active == True).first()  # noqa: E712
     user, plain, prefix = create_user(db, data.username, data.email, data.password)
-    bonus = Decimal(str(get_runtime().get("new_user_bonus", 0)))
+    bonus = Decimal(str(rt.get("new_user_bonus", 0)))
     if bonus > 0:
         add_balance(db, user.id, bonus, kind="bonus", note="新用户注册赠送")
-        db.refresh(user)
+    invite_bonus = Decimal(str(rt.get("invite_bonus", 0)))
+    if referrer and referrer.id != user.id:
+        db.add(Referral(inviter_id=referrer.id, invitee_id=user.id, bonus=invite_bonus))
+        db.commit()
+        if invite_bonus > 0:
+            add_balance(db, referrer.id, invite_bonus, kind="invite", note=f"邀请好友 {user.username} 奖励")
+            add_balance(db, user.id, invite_bonus, kind="invite", note="使用邀请码注册奖励")
+    db.refresh(user)
     key = db.query(ApiKey).filter(ApiKey.user_id == user.id).order_by(ApiKey.id.asc()).first()
+    access = issue_session_token(user.id, user.username, user.password_hash)
     return {
         "msg": "registered",
         "api_key": plain,
@@ -183,7 +228,11 @@ def register(data: UserRegister, db: Session = Depends(get_db)):
         "user_id": user.id,
         "username": user.username,
         "balance": float(user.balance),
-        "terms": get_runtime().get("terms", settings.TERMS_TEXT),
+        "terms": rt.get("terms", settings.TERMS_TEXT),
+        "access_token": access,
+        "token_type": "bearer",
+        "expires_in": DEFAULT_TTL_SECONDS,
+        "key_created": True,
     }
 
 
@@ -194,31 +243,47 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="用户名或密码错误")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="账号已被停用")
+    now = datetime.utcnow()
     key = (
         db.query(ApiKey)
-        .filter(ApiKey.user_id == user.id, ApiKey.is_active == True)  # noqa: E712
+        .filter(
+            ApiKey.user_id == user.id,
+            ApiKey.is_active == True,  # noqa: E712
+            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+        )
         .order_by(ApiKey.id.asc())
         .first()
     )
+    created = False
+    plain: Optional[str] = None
     if not key:
         plain, key_hash, prefix = generate_api_key()
         key = ApiKey(user_id=user.id, key_hash=key_hash, prefix=prefix, name="default")
         db.add(key)
         db.commit()
         db.refresh(key)
-        return TokenOut(
-            api_key=plain, prefix=prefix, user_id=user.id, username=user.username,
-            terms=get_runtime().get("terms", settings.TERMS_TEXT), key_id=key.id, balance=float(user.balance),
-        )
-    # 明文只存哈希，登录时轮换出当前默认 key 返回给用户
-    plain, key_hash, prefix = generate_api_key()
-    key.key_hash = key_hash
-    key.prefix = prefix
-    db.commit()
+        created = True
+    # 关键修复：登录只签发会话令牌，不再轮换/失效任何 API Key。
+    access = issue_session_token(user.id, user.username, user.password_hash)
     return TokenOut(
-        api_key=plain, prefix=prefix, user_id=user.id, username=user.username,
-        terms=get_runtime().get("terms", settings.TERMS_TEXT), key_id=key.id, balance=float(user.balance),
+        api_key=plain,
+        prefix=key.prefix,
+        user_id=user.id,
+        username=user.username,
+        terms=get_runtime().get("terms", settings.TERMS_TEXT),
+        key_id=key.id,
+        balance=float(user.balance),
+        access_token=access,
+        token_type="bearer",
+        expires_in=DEFAULT_TTL_SECONDS,
+        key_created=created,
     )
+
+
+@router.post("/auth/logout")
+def logout():
+    """会话令牌为无状态签名令牌，退出由客户端丢弃令牌即可。"""
+    return {"ok": True, "message": "已退出登录，请同时清理本地保存的会话令牌"}
 
 
 @router.get("/auth/me", response_model=UserOut)
@@ -229,16 +294,75 @@ def me(user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
     return user
 
 
+@router.patch("/auth/profile")
+def update_profile(data: ProfileUpdate, user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
+    email = data.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="邮箱格式不正确")
+    exists = db.query(User).filter(User.email == email, User.id != user_id).first()
+    if exists:
+        raise HTTPException(status_code=400, detail="邮箱已被其他账号使用")
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.email = email
+    db.commit()
+    return {"ok": True, "email": user.email}
+
+
+@router.post("/auth/change-password")
+def change_password(data: PasswordChange, user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not verify_password(data.old_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="当前密码不正确")
+    if verify_password(data.new_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
+    user.password_hash = hash_password(data.new_password)
+    db.commit()
+    # 密码变更后旧会话令牌自动失效；返回新令牌让当前设备保持登录。
+    token = issue_session_token(user.id, user.username, user.password_hash)
+    return {"ok": True, "access_token": token, "token_type": "bearer", "expires_in": DEFAULT_TTL_SECONDS}
+
+
+@router.get("/auth/referral")
+def my_referral(user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
+    rows = db.query(Referral).filter(Referral.inviter_id == user_id).order_by(Referral.id.desc()).all()
+    invitee_ids = [r.invitee_id for r in rows]
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(invitee_ids)).all()} if invitee_ids else {}
+    recent = []
+    for r in rows[:10]:
+        u = users.get(r.invitee_id)
+        recent.append({
+            "username": u.username if u else f"user#{r.invitee_id}",
+            "bonus": float(r.bonus or 0),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        })
+    return {
+        "code": make_referral_code(user_id),
+        "bonus_each": float(get_runtime().get("invite_bonus", 0)),
+        "invited_count": len(rows),
+        "total_bonus": round(sum(float(r.bonus or 0) for r in rows), 6),
+        "recent": recent,
+    }
+
+
 @router.get("/auth/balance", response_model=BalanceOut)
 def balance(user_id: int = Depends(get_current_key), db: Session = Depends(get_db)):
     bal = get_user_balance(db, user_id)
     rt = get_runtime()
+    stats = signin_stats(db, user_id)
     return BalanceOut(
         balance=float(bal),
         daily_checkin_amount=float(rt.get("daily_checkin_amount", 0)),
         price_in=float(rt.get("price_in", 0.002)),
         price_out=float(rt.get("price_out", 0.008)),
-        signed_in_today=not can_signin_today(db, user_id),
+        signed_in_today=bool(stats["signed_in_today"]),
+        checkin_streak=stats["checkin_streak"],
+        checkin_month_count=stats["checkin_month_count"],
+        checkin_dates=stats["checkin_dates"],
+        invite_bonus=float(rt.get("invite_bonus", 0)),
     )
 
 
@@ -378,6 +502,28 @@ def delete_key(
     return {"msg": "deleted"}
 
 
+@router.post("/auth/keys/{key_id}/rotate")
+def rotate_key(
+    key_id: int, user_id: int = Depends(get_current_key), db: Session = Depends(get_db)
+):
+    """轮换 Key 明文：旧 Key 立即失效，名称 / 额度 / 模型白名单 / 过期时间保持不变。"""
+    target = db.query(ApiKey).filter(ApiKey.id == key_id, ApiKey.user_id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Key not found")
+    plain, key_hash, prefix = generate_api_key()
+    target.key_hash = key_hash
+    target.prefix = prefix
+    db.commit()
+    db.refresh(target)
+    return {
+        "id": target.id,
+        "name": target.name,
+        "api_key": plain,
+        "prefix": prefix,
+        "message": "已轮换，旧 Key 立即失效；请保存新的明文",
+    }
+
+
 @router.get("/auth/usage", response_model=List[UsageOut])
 def usage(
     user_id: int = Depends(get_current_key),
@@ -407,37 +553,126 @@ def usage_summary(
     days = min(max(days, 1), 365)
     since = (datetime.utcnow() - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
     rows = db.query(UsageLog).filter(UsageLog.user_id == user_id, UsageLog.created_at >= since).all()
+    keys = {k.id: k for k in db.query(ApiKey).filter(ApiKey.user_id == user_id).all()}
     daily = {}
     for i in range(days):
         d = (since + timedelta(days=i)).strftime("%Y-%m-%d")
-        daily[d] = {"date": d, "requests": 0, "tokens": 0, "cost": 0.0}
+        daily[d] = {"date": d, "requests": 0, "tokens": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "errors": 0}
     by_model: Dict[str, dict] = {}
     by_upstream: Dict[str, dict] = {}
-    total_req = total_tokens = 0
+    by_key: Dict[int, dict] = {}
+    by_endpoint: Dict[str, dict] = {}
+    total_req = total_tokens = total_prompt = total_completion = total_errors = 0
     total_cost = 0.0
+    total_latency = 0
+
+    def _is_error(r):
+        return str(r.status or "ok").lower() not in ("ok", "success", "completed")
+
     for r in rows:
         day = r.created_at.strftime("%Y-%m-%d")
         if day not in daily:
-            daily[day] = {"date": day, "requests": 0, "tokens": 0, "cost": 0.0}
-        daily[day]["requests"] += 1
-        daily[day]["tokens"] += int(r.total_tokens or 0)
-        daily[day]["cost"] += float(r.cost or 0)
-        total_req += 1
-        total_tokens += int(r.total_tokens or 0)
-        total_cost += float(r.cost or 0)
-        m = by_model.setdefault(r.model, {"model": r.model, "requests": 0, "tokens": 0, "cost": 0.0})
-        m["requests"] += 1; m["tokens"] += int(r.total_tokens or 0); m["cost"] += float(r.cost or 0)
-        u = by_upstream.setdefault(r.upstream or "unknown", {"upstream": r.upstream or "unknown", "requests": 0, "tokens": 0, "cost": 0.0})
-        u["requests"] += 1; u["tokens"] += int(r.total_tokens or 0); u["cost"] += float(r.cost or 0)
+            daily[day] = {"date": day, "requests": 0, "tokens": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "errors": 0}
+        p_tok, c_tok, t_tok = int(r.prompt_tokens or 0), int(r.completion_tokens or 0), int(r.total_tokens or 0)
+        cost = float(r.cost or 0)
+        err = 1 if _is_error(r) else 0
+        entry = daily[day]
+        entry["requests"] += 1; entry["tokens"] += t_tok; entry["prompt_tokens"] += p_tok
+        entry["completion_tokens"] += c_tok; entry["cost"] += cost; entry["errors"] += err
+        total_req += 1; total_tokens += t_tok; total_prompt += p_tok; total_completion += c_tok
+        total_cost += cost; total_errors += err; total_latency += int(r.latency_ms or 0)
+
+        m = by_model.setdefault(r.model, {"model": r.model, "requests": 0, "tokens": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "errors": 0, "latency_total": 0})
+        m["requests"] += 1; m["tokens"] += t_tok; m["prompt_tokens"] += p_tok; m["completion_tokens"] += c_tok
+        m["cost"] += cost; m["errors"] += err; m["latency_total"] += int(r.latency_ms or 0)
+
+        up_name = r.upstream or "unknown"
+        u = by_upstream.setdefault(up_name, {"upstream": up_name, "requests": 0, "tokens": 0, "cost": 0.0, "errors": 0})
+        u["requests"] += 1; u["tokens"] += t_tok; u["cost"] += cost; u["errors"] += err
+
+        krow = keys.get(r.api_key_id)
+        k = by_key.setdefault(int(r.api_key_id), {
+            "key_id": int(r.api_key_id), "name": (krow.name if krow else "已删除 Key"),
+            "prefix": (krow.prefix if krow else "—"), "requests": 0, "tokens": 0, "cost": 0.0,
+        })
+        k["requests"] += 1; k["tokens"] += t_tok; k["cost"] += cost
+
+        ep = r.endpoint or "unknown"
+        e = by_endpoint.setdefault(ep, {"endpoint": ep, "requests": 0, "tokens": 0, "cost": 0.0})
+        e["requests"] += 1; e["tokens"] += t_tok; e["cost"] += cost
+
+    models_out = []
+    for m in by_model.values():
+        req = max(m["requests"], 1)
+        m["avg_latency_ms"] = round(m.pop("latency_total") / req)
+        m["cost"] = round(m["cost"], 6)
+        models_out.append(m)
+    models_out.sort(key=lambda x: x["tokens"], reverse=True)
+    for e in by_endpoint.values():
+        e["cost"] = round(e["cost"], 6)
+    for k in by_key.values():
+        k["cost"] = round(k["cost"], 6)
+    for u in by_upstream.values():
+        u["cost"] = round(u["cost"], 6)
+    daily_list = [daily[d] for d in sorted(daily)]
+    for d in daily_list:
+        d["cost"] = round(d["cost"], 6)
+    peak = max(daily_list, key=lambda d: (d["tokens"], d["requests"]), default=None)
+    active_days = sum(1 for d in daily_list if d["requests"] > 0)
     return {
         "days": days,
         "total_requests": total_req,
         "total_tokens": total_tokens,
+        "prompt_tokens": total_prompt,
+        "completion_tokens": total_completion,
         "total_cost": round(total_cost, 6),
-        "daily": list(daily.values()),
-        "by_model": sorted(by_model.values(), key=lambda x: x["tokens"], reverse=True)[:30],
+        "avg_latency_ms": round(total_latency / max(total_req, 1)),
+        "success_requests": total_req - total_errors,
+        "error_requests": total_errors,
+        "success_rate": round((total_req - total_errors) / total_req, 4) if total_req else 1.0,
+        "active_days": active_days,
+        "peak_day": ({"date": peak["date"], "tokens": peak["tokens"], "requests": peak["requests"]} if peak and peak["requests"] else None),
+        "daily": daily_list,
+        "by_model": models_out[:30],
         "by_upstream": sorted(by_upstream.values(), key=lambda x: x["tokens"], reverse=True),
+        "by_key": sorted(by_key.values(), key=lambda x: x["tokens"], reverse=True),
+        "by_endpoint": sorted(by_endpoint.values(), key=lambda x: x["requests"], reverse=True),
     }
+
+
+@router.get("/auth/usage/export")
+def usage_export(
+    user_id: int = Depends(get_current_key),
+    db: Session = Depends(get_db),
+    days: int = 30,
+    model: Optional[str] = None,
+    key_id: Optional[int] = None,
+):
+    """导出用量明细 CSV（带 BOM，Excel 可直接打开）。"""
+    q = db.query(UsageLog).filter(UsageLog.user_id == user_id)
+    if days and days > 0:
+        q = q.filter(UsageLog.created_at >= datetime.utcnow() - timedelta(days=min(days, 365)))
+    if model:
+        q = q.filter(or_(UsageLog.model == model, UsageLog.alias == model))
+    if key_id:
+        q = q.filter(UsageLog.api_key_id == key_id)
+    rows = q.order_by(UsageLog.created_at.desc()).limit(5000).all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["时间(UTC)", "请求ID", "模型", "别名", "上游", "上游模型", "接口", "输入Token", "输出Token", "总Token", "费用(元)", "耗时(ms)", "状态"])
+    for r in rows:
+        writer.writerow([
+            r.created_at.strftime("%Y-%m-%d %H:%M:%S") if r.created_at else "",
+            r.request_id or "", r.model or "", r.alias or "", r.upstream or "", r.upstream_model or "",
+            r.endpoint or "", r.prompt_tokens or 0, r.completion_tokens or 0, r.total_tokens or 0,
+            f"{float(r.cost or 0):.6f}", r.latency_ms or 0, r.status or "ok",
+        ])
+    content = "\ufeff" + buf.getvalue()
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="xkb-usage.csv"'},
+    )
 
 
 # ---------------- proxy ----------------
@@ -656,7 +891,7 @@ def health():
         "daily_checkin_amount": meta["daily_checkin_amount"],
         "terms": meta["terms"],
         "terms_accepted_required": True,
-        "features": ["openai-chat", "anthropic-messages", "streaming", "multi-upstream", "daily-checkin", "redeem-codes", "key-quotas"],
+        "features": ["openai-chat", "anthropic-messages", "streaming", "multi-upstream", "daily-checkin", "redeem-codes", "key-quotas", "session-tokens", "account-settings", "referrals", "usage-export", "key-rotate", "playground-session-auth"],
     }
 
 
@@ -677,8 +912,8 @@ def admin_stats(db: Session = Depends(get_db)):
         db.query(func.count(ApiKey.id)).filter(ApiKey.is_active == True).scalar()  # noqa: E712
         or 0
     )
-    today_calls, today_cost = (
-        db.query(func.count(UsageLog.id), func.coalesce(func.sum(UsageLog.cost), 0))
+    today_calls, today_cost, today_tokens = (
+        db.query(func.count(UsageLog.id), func.coalesce(func.sum(UsageLog.cost), 0), func.coalesce(func.sum(UsageLog.total_tokens), 0))
         .filter(UsageLog.created_at >= today)
         .first()
     )
@@ -694,14 +929,37 @@ def admin_stats(db: Session = Depends(get_db)):
         .limit(10)
         .all()
     )
+    total_calls, total_cost, total_tokens = (
+        db.query(func.count(UsageLog.id), func.coalesce(func.sum(UsageLog.cost), 0), func.coalesce(func.sum(UsageLog.total_tokens), 0)).first()
+    )
+    new_users_7d = db.query(func.count(User.id)).filter(User.created_at >= today - timedelta(days=6)).scalar() or 0
+    since = today - timedelta(days=13)
+    daily = {}
+    for i in range(14):
+        d = (since + timedelta(days=i)).strftime("%Y-%m-%d")
+        daily[d] = {"date": d, "calls": 0, "cost": 0.0, "tokens": 0}
+    rows14 = db.query(UsageLog.created_at, UsageLog.cost, UsageLog.total_tokens).filter(UsageLog.created_at >= since).all()
+    for created_at, cost, tokens in rows14:
+        day = created_at.strftime("%Y-%m-%d")
+        if day in daily:
+            daily[day]["calls"] += 1
+            daily[day]["cost"] += float(cost or 0)
+            daily[day]["tokens"] += int(tokens or 0)
+    daily_list = [daily[d] for d in sorted(daily)]
+    for d in daily_list:
+        d["cost"] = round(d["cost"], 6)
     return {
         "users": users,
         "active_keys": active_keys,
+        "new_users_7d": new_users_7d,
+        "totals": {"calls": total_calls or 0, "cost": round(float(total_cost or 0), 6), "tokens": int(total_tokens or 0)},
         "today": {
             "calls": today_calls or 0,
             "cost": float(today_cost or 0),
+            "tokens": int(today_tokens or 0),
             "signins": signin_today,
         },
+        "daily": daily_list,
         "top_models_today": [{"alias": a or "(raw)", "calls": c} for a, c in top_models],
     }
 
@@ -811,6 +1069,33 @@ def admin_create_redeem_code(data: RedeemCodeCreate, db: Session = Depends(get_d
     db.commit()
     db.refresh(row)
     return {"id": row.id, "code": row.code, "amount": float(row.amount), "max_uses": row.max_uses, "used_count": row.used_count, "enabled": row.enabled, "expires_at": row.expires_at.isoformat() if row.expires_at else None}
+
+
+@admin_router.post("/redeem-codes/batch")
+def admin_create_redeem_codes_batch(data: RedeemCodeBatchCreate, db: Session = Depends(get_db)):
+    """批量生成兑换码（默认 5 个，最多 100 个），用于活动发放或社区福利。"""
+    prefix = (data.prefix or "XK").strip().upper()[:8] or "XK"
+    expires_at = datetime.utcnow() + timedelta(days=data.expires_in_days) if data.expires_in_days else None
+    created = []
+    attempts = 0
+    while len(created) < data.count and attempts < data.count * 5 + 10:
+        attempts += 1
+        code = f"{prefix}-" + secrets.token_hex(4).upper()
+        if db.query(RedeemCode).filter(RedeemCode.code == code).first():
+            continue
+        row = RedeemCode(
+            code=code, amount=Decimal(str(data.amount)), max_uses=data.max_uses,
+            expires_at=expires_at, note=data.note,
+        )
+        db.add(row)
+        db.flush()
+        created.append({
+            "id": row.id, "code": row.code, "amount": float(row.amount), "max_uses": row.max_uses,
+            "used_count": 0, "enabled": True, "note": row.note,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        })
+    db.commit()
+    return {"count": len(created), "codes": created}
 
 
 @admin_router.delete("/redeem-codes/{code_id}")

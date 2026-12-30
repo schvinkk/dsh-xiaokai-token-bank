@@ -173,6 +173,7 @@ class Settings(BaseSettings):
     MIN_CHARGE: float = 0.001
     DAILY_CHECKIN_AMOUNT: float = 1.0
     NEW_USER_BONUS: float = 0.0
+    INVITE_BONUS: float = 0.5
     MAX_TOKENS_ESTIMATE: int = 2048
     # 服务条款：仅供学习参考与个人测试，禁止盈利性 / 商业性 / 转售用途
     TERMS_TEXT: str = (

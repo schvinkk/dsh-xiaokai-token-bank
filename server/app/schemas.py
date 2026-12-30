@@ -20,6 +20,16 @@ class UserRegister(BaseModel):
     email: str = Field(min_length=5, max_length=128)
     password: str = Field(min_length=6, max_length=128)
     accept_terms: bool = False
+    ref: str = ""
+
+
+class ProfileUpdate(BaseModel):
+    email: str = Field(min_length=5, max_length=128)
+
+
+class PasswordChange(BaseModel):
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
 
 
 class UserLogin(BaseModel):
@@ -28,8 +38,8 @@ class UserLogin(BaseModel):
 
 
 class TokenOut(DecimalOut):
-    api_key: str
-    prefix: str
+    api_key: Optional[str] = None
+    prefix: str = ""
     user_id: int
     username: str
     terms: str = ""
@@ -38,6 +48,10 @@ class TokenOut(DecimalOut):
     expires_at: Optional[datetime] = None
     quota: Optional[float] = None
     allowed_models: str = ""
+    access_token: str = ""
+    token_type: str = "bearer"
+    expires_in: int = 0
+    key_created: bool = False
 
 
 class UserOut(DecimalOut):
@@ -105,6 +119,7 @@ class SignInOut(DecimalOut):
     amount: float
     balance: float
     message: str
+    streak: int = 0
 
 
 class BalanceOut(DecimalOut):
@@ -115,6 +130,10 @@ class BalanceOut(DecimalOut):
     signed_in_today: bool = False
     key_quota_total: Optional[float] = None
     key_quota_used: Optional[float] = None
+    checkin_streak: int = 0
+    checkin_month_count: int = 0
+    checkin_dates: List[str] = []
+    invite_bonus: float = 0.0
 
 
 class UpstreamOut(BaseModel):
@@ -153,6 +172,15 @@ class RedeemCodeCreate(BaseModel):
     max_uses: int = Field(default=1, ge=1, le=100000)
     expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
     note: str = Field(default="", max_length=160)
+
+
+class RedeemCodeBatchCreate(BaseModel):
+    count: int = Field(default=5, ge=1, le=100)
+    amount: float = Field(gt=0, le=100000)
+    max_uses: int = Field(default=1, ge=1, le=100000)
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    note: str = Field(default="", max_length=160)
+    prefix: str = Field(default="XK", max_length=12)
 
 
 class AdminBalanceAdjust(BaseModel):

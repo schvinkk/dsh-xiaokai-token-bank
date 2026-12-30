@@ -118,3 +118,14 @@ $$;
 
 grant execute on function public.llm_deduct_balance(bigint, numeric) to llm_proxy_app, service_role;
 grant execute on function public.llm_add_balance(bigint, numeric) to llm_proxy_app, service_role;
+
+-- v2.0: 邀请关系（llm_referrals）
+create table if not exists public.llm_referrals (
+  id bigserial primary key,
+  inviter_id bigint not null references public.llm_users(id) on delete cascade,
+  invitee_id bigint not null unique references public.llm_users(id) on delete cascade,
+  bonus numeric(12,6) not null default 0,
+  created_at timestamptz not null default timezone('utc', now())
+);
+create index if not exists idx_llm_referrals_inviter on public.llm_referrals(inviter_id);
+grant select, insert, update, delete on table public.llm_referrals to llm_proxy_app;

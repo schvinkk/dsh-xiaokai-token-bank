@@ -183,9 +183,13 @@ window.__ModuleLoader__.load({
           : { username: uname.trim(), password: pass }
         const res = await relayApi('/auth/' + mode, body, 'POST', '')
         setBusy(false)
-        if (res.ok && res.data.api_key) {
+        const relayToken = res.data && (res.data.access_token || res.data.api_key)
+        if (res.ok && relayToken) {
           try {
-            localStorage.setItem('proxy_key', res.data.api_key)
+            // v2: 登录返回 7 天会话令牌 access_token（不再轮换 API Key），优先保存会话令牌；
+            // 仍写入 proxy_key 以兼容旧版读取逻辑，v2 服务端两种令牌都接受。
+            localStorage.setItem('proxy_key', relayToken)
+            if (res.data.access_token) localStorage.setItem('proxy_token', res.data.access_token)
             localStorage.setItem('proxy_user', res.data.username || uname.trim())
           } catch (e) { /* storage blocked */ }
           setUser(res.data.username || uname.trim())
@@ -197,7 +201,9 @@ window.__ModuleLoader__.load({
       }
 
       function signOut() {
-        try { localStorage.removeItem('proxy_key'); localStorage.removeItem('proxy_user') } catch (e) {}
+        const k = relayKey()
+        if (k) relayApi('/auth/logout', {}, 'POST', k)
+        try { localStorage.removeItem('proxy_key'); localStorage.removeItem('proxy_token'); localStorage.removeItem('proxy_user'); localStorage.removeItem('proxy_uid') } catch (e) {}
         setUser(''); setBalance(null); setMsg('')
       }
 

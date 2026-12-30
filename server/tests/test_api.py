@@ -17,6 +17,7 @@ os.environ.setdefault("ADMIN_KEY", "adm-test")
 os.environ.setdefault("AUTO_SYNC_MODELS", "false")
 os.environ.setdefault("PROBE_ALIASES_ON_STARTUP", "false")
 os.environ.setdefault("NEW_USER_BONUS", "2")
+os.environ.setdefault("INVITE_BONUS", "0.5")
 
 import json
 import httpx
@@ -97,6 +98,7 @@ def test_health_public_catalog_and_site(client):
     h = client.get("/ai/health")
     assert h.status_code == 200 and h.json()["ok"] is True
     assert "redeem-codes" in h.json()["features"]
+    assert "session-tokens" in h.json()["features"] and h.json()["version"] == "2.0.0"
     cat = client.get("/ai/v1/catalog").json()
     assert cat["total"] >= 2
     assert any(m["id"] == "xkb-gpt-5" and m["provider"] == "nvidia" for m in cat["data"])
@@ -117,10 +119,17 @@ def test_register_validation_and_login(client, account):
     assert no_terms.status_code == 400
     dup = client.post("/ai/auth/register", json={"username": "tester", "email": "t@example.com", "password": "secret123", "accept_terms": True})
     assert dup.status_code == 400
-    # 单独账号验证登录（登录会轮换默认 Key，避免影响共享账号）
-    client.post("/ai/auth/register", json={"username": "loginuser", "email": "lu@example.com", "password": "secret123", "accept_terms": True})
+    # 单独账号验证登录：签发会话令牌，不再轮换或失效已创建的 API Key
+    reg = client.post("/ai/auth/register", json={"username": "loginuser", "email": "lu@example.com", "password": "secret123", "accept_terms": True}).json()
+    assert reg["api_key"].startswith("sk_proxy_") and reg["access_token"].startswith("xkb_sess_")
     lg = client.post("/ai/auth/login", json={"username": "loginuser", "password": "secret123"})
-    assert lg.status_code == 200 and lg.json()["api_key"].startswith("sk_proxy_") and lg.json()["balance"] == 2.0
+    assert lg.status_code == 200
+    body = lg.json()
+    assert body["access_token"].startswith("xkb_sess_") and body["key_created"] is False
+    assert body.get("api_key") is None and body["balance"] == 2.0
+    # 旧 API Key 在登录后仍然有效（修复“登录一次就把客户端 Key 顶掉”的问题）
+    assert client.get("/ai/auth/me", headers=auth(reg["api_key"])).status_code == 200
+    assert client.get("/ai/auth/me", headers=auth(body["access_token"])).status_code == 200
     wrong = client.post("/ai/auth/login", json={"username": "loginuser", "password": "wrong"})
     assert wrong.status_code == 400
 
@@ -257,3 +266,114 @@ def test_admin_features(client, account):
     assert client.get("/ai/auth/balance", headers=auth(account["api_key"])).status_code == 200
     usage = client.get("/ai/admin/usage?limit=5", headers=ADMIN).json()
     assert len(usage) >= 1 and "request_id" in usage[0]
+
+def test_session_tokens_and_account_security(client):
+    """会话令牌与 API Key 分离：改邮箱/改密码/退出与令牌失效，不影响 API Key。"""
+    reg = client.post("/ai/auth/register", json={"username": "secuser", "email": "sec@example.com", "password": "secret123", "accept_terms": True}).json()
+    api_key = reg["api_key"]
+    token = reg["access_token"]
+    lg = client.post("/ai/auth/login", json={"username": "secuser", "password": "secret123"}).json()
+    token2 = lg["access_token"]
+    assert token2.startswith("xkb_sess_") and token2 != token
+    # 修改邮箱
+    up = client.patch("/ai/auth/profile", headers=auth(token2), json={"email": "sec2@example.com"})
+    assert up.status_code == 200 and up.json()["email"] == "sec2@example.com"
+    assert client.get("/ai/auth/me", headers=auth(token2)).json()["email"] == "sec2@example.com"
+    # 修改密码：旧会话失效，新令牌有效，API Key 仍有效
+    bad = client.post("/ai/auth/change-password", headers=auth(token2), json={"old_password": "wrong", "new_password": "newpass456"})
+    assert bad.status_code == 400
+    ch = client.post("/ai/auth/change-password", headers=auth(token2), json={"old_password": "secret123", "new_password": "newpass456"})
+    assert ch.status_code == 200 and ch.json()["access_token"].startswith("xkb_sess_")
+    assert client.get("/ai/auth/me", headers=auth(token2)).status_code == 401
+    assert client.get("/ai/auth/me", headers=auth(ch.json()["access_token"])).status_code == 200
+    assert client.get("/ai/auth/me", headers=auth(api_key)).status_code == 200
+    assert client.post("/ai/auth/login", json={"username": "secuser", "password": "secret123"}).status_code == 400
+    assert client.post("/ai/auth/login", json={"username": "secuser", "password": "newpass456"}).status_code == 200
+    assert client.post("/ai/auth/logout", headers=auth(ch.json()["access_token"])).json()["ok"] is True
+
+
+def test_playground_session_token_can_call_models(client):
+    """登录后的在线对话用会话令牌直接调用 /v1/chat/completions，无需暴露 API Key。"""
+    reg = client.post("/ai/auth/register", json={"username": "chatuser", "email": "chat@example.com", "password": "secret123", "accept_terms": True}).json()
+    token = reg["access_token"]
+    r = client.post("/ai/v1/chat/completions", headers=auth(token), json={"model": "xkb-gpt-5", "messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["choices"][0]["message"]["content"] == "Hello there"
+    usage = client.get("/ai/auth/usage?limit=1", headers=auth(token)).json()
+    assert usage and usage[0]["model"] == "xkb-gpt-5" and usage[0]["prompt_tokens"] == 100
+    # 禁用全部 Key 后会话令牌不能继续调用
+    keys = client.get("/ai/auth/keys", headers=auth(token)).json()
+    for k in keys:
+        client.patch(f"/ai/auth/keys/{k['id']}", headers=auth(token), json={"is_active": False})
+    denied = client.post("/ai/v1/chat/completions", headers=auth(token), json={"model": "xkb-gpt-5", "messages": [{"role": "user", "content": "hi"}]})
+    assert denied.status_code == 403
+
+
+def test_referral_flow(client):
+    inviter = client.post("/ai/auth/register", json={"username": "refboss", "email": "rb@example.com", "password": "secret123", "accept_terms": True}).json()
+    ref = client.get("/ai/auth/referral", headers=auth(inviter["access_token"])).json()
+    assert ref["code"].startswith("XK") and ref["bonus_each"] == 0.5 and ref["invited_count"] == 0
+    before_boss = client.get("/ai/auth/balance", headers=auth(inviter["access_token"])).json()["balance"]
+    invited = client.post("/ai/auth/register", json={"username": "refpal", "email": "rp@example.com", "password": "secret123", "accept_terms": True, "ref": ref["code"]}).json()
+    # 新人 = 2 注册赠送 + 0.5 邀请奖励；邀请人 +0.5
+    assert invited["balance"] == 2.5
+    after_boss = client.get("/ai/auth/balance", headers=auth(inviter["access_token"])).json()["balance"]
+    assert round(after_boss - before_boss, 6) == 0.5
+    ref2 = client.get("/ai/auth/referral", headers=auth(inviter["access_token"])).json()
+    assert ref2["invited_count"] == 1 and ref2["total_bonus"] == 0.5 and ref2["recent"][0]["username"] == "refpal"
+    tx = client.get("/ai/auth/transactions", headers=auth(inviter["access_token"])).json()
+    assert any(t["kind"] == "invite" for t in tx)
+    # 无效邀请码不影响注册
+    plain = client.post("/ai/auth/register", json={"username": "noref", "email": "nr@example.com", "password": "secret123", "accept_terms": True, "ref": "XK9999-BADCODE"}).json()
+    assert plain["balance"] == 2.0
+
+
+def test_checkin_stats_key_rotate_usage_summary_and_export(client):
+    reg = client.post("/ai/auth/register", json={"username": "statsuser", "email": "st@example.com", "password": "secret123", "accept_terms": True}).json()
+    token = reg["access_token"]
+    s = client.post("/ai/auth/signin", headers=auth(token)).json()
+    assert s["success"] is True and s["streak"] == 1
+    bal = client.get("/ai/auth/balance", headers=auth(token)).json()
+    assert bal["signed_in_today"] is True and bal["checkin_streak"] == 1 and bal["checkin_month_count"] >= 1 and len(bal["checkin_dates"]) >= 1
+    # 调用两次产生用量
+    for _ in range(2):
+        assert client.post("/ai/v1/chat/completions", headers=auth(token), json={"model": "xkb-gpt-5", "messages": [{"role": "user", "content": "hi"}]}).status_code == 200
+    summ = client.get("/ai/auth/usage/summary?days=7", headers=auth(token)).json()
+    assert summ["total_requests"] == 2 and summ["prompt_tokens"] == 200 and summ["completion_tokens"] == 100
+    assert summ["success_requests"] == 2 and summ["error_requests"] == 0 and summ["avg_latency_ms"] >= 0
+    assert summ["by_key"] and summ["by_endpoint"] and summ["daily"][-1]["requests"] == 2
+    exp = client.get("/ai/auth/usage/export?days=7", headers=auth(token))
+    assert exp.status_code == 200 and "text/csv" in exp.headers["content-type"]
+    assert "xkb-gpt-5" in exp.text and "输入Token" in exp.text and exp.text.startswith("\ufeff")
+    # Key 轮换：旧 Key 失效、新 Key 可用、属性保留
+    created = client.post("/ai/auth/keys", headers=auth(token), json={"name": "rotate-me", "quota": 3.0, "allowed_models": "xkb-gpt-5"}).json()
+    old_key = created["api_key"]
+    rot = client.post(f"/ai/auth/keys/{created['key_id']}/rotate", headers=auth(token))
+    assert rot.status_code == 200
+    new_key = rot.json()["api_key"]
+    assert new_key != old_key and new_key.startswith("sk_proxy_")
+    r_old = client.post("/ai/v1/chat/completions", headers=auth(old_key), json={"model": "xkb-gpt-5", "messages": [{"role": "user", "content": "hi"}]})
+    assert r_old.status_code == 401
+    r_new = client.post("/ai/v1/chat/completions", headers=auth(new_key), json={"model": "xkb-gpt-5", "messages": [{"role": "user", "content": "hi"}]})
+    assert r_new.status_code == 200
+    keys = client.get("/ai/auth/keys", headers=auth(token)).json()
+    item = next(k for k in keys if k["id"] == created["key_id"])
+    assert item["name"] == "rotate-me" and item["quota"] == 3.0 and item["allowed_models"] == "xkb-gpt-5"
+
+
+def test_admin_batch_redeem_and_rich_stats(client):
+    stats = client.get("/ai/admin/stats", headers=ADMIN).json()
+    assert "totals" in stats and "daily" in stats and len(stats["daily"]) == 14 and stats["new_users_7d"] >= 1
+    batch = client.post("/ai/admin/redeem-codes/batch", headers=ADMIN, json={"count": 4, "amount": 0.5, "max_uses": 2, "note": "批量测试", "expires_in_days": 3, "prefix": "XK"})
+    assert batch.status_code == 200
+    codes = batch.json()["codes"]
+    assert len(codes) == 4 and len({c["code"] for c in codes}) == 4
+    assert all(c["code"].startswith("XK-") and c["amount"] == 0.5 and c["max_uses"] == 2 for c in codes)
+    # 设置项包含新开关
+    st = client.get("/ai/admin/settings", headers=ADMIN).json()
+    assert "registration_enabled" in st["spec"] and "invite_bonus" in st["spec"]
+    # 关闭注册开关后注册被拒绝，再恢复
+    client.put("/ai/admin/settings", headers=ADMIN, json={"registration_enabled": False})
+    denied = client.post("/ai/auth/register", json={"username": "blocked1", "email": "b1@example.com", "password": "secret123", "accept_terms": True})
+    assert denied.status_code == 403
+    client.put("/ai/admin/settings", headers=ADMIN, json={"registration_enabled": True})

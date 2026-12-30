@@ -1,6 +1,6 @@
 {
   "name": "@dsh-gateway/core",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "type": "module",
   "description": "Standalone local HTTP gateway exposing DSH-connected models through OpenAI-style and Anthropic-style APIs.",
   "main": "./dist/index.js",

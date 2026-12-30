@@ -124,6 +124,21 @@ class RedeemCode(Base):
     created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
 
 
+class Referral(Base):
+    """邀请关系：记录谁邀请了谁以及发放的奖励金额。"""
+
+    __tablename__ = "llm_referrals"
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    inviter_id: Mapped[int] = mapped_column(
+        sa.ForeignKey("llm_users.id"), index=True, nullable=False
+    )
+    invitee_id: Mapped[int] = mapped_column(
+        sa.ForeignKey("llm_users.id"), unique=True, index=True, nullable=False
+    )
+    bonus: Mapped[float] = mapped_column(sa.Numeric(12, 6), default=0.0)
+    created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow)
+
+
 class SystemSetting(Base):
     __tablename__ = "llm_settings"
     key: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
