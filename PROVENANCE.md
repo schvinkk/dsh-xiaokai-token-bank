@@ -22,7 +22,7 @@
 
 1. 保留对方售卖页面、聊天记录、收款信息与文件原件；
 2. 在文件文本中搜索零宽水印（`U+2063` 帧界）即可解出 `dsh-xiaokai-token-bank` 与作者标识；
-3. 到 <https://github.com/schvinkk/dsh-xiaokai-token-bank/issues> 举报。
+3. 举报/联系作者：发邮件到 schvinkk@qq.com（主页 https://github.com/schvinkk ），或在 <https://github.com/schvinkk/dsh-xiaokai-token-bank/issues> 公开举证。
 
 ## 说明
 
