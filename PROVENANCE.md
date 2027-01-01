@@ -9,7 +9,7 @@
 ## 三层标识规范
 
 1. **可见标识**：页面页脚 / 生成文档末尾显示
-   「灵素作者 Schvinkk · ZFluentK · 原创标识 SZ-TOKENBANK · 非商业使用许可：允许免费使用与免费帮人，禁止出售/收费/付费代写 · https://github.com/schvinkk/dsh-xiaokai-token-bank」。
+   「原创作者 Schvinkk · ZFluentK · 原创标识 SZ-TOKENBANK · 非商业使用许可：允许免费使用与免费帮人，禁止出售/收费/付费代写 · https://github.com/schvinkk/dsh-xiaokai-token-bank」。
 2. **不可见零宽水印**：UTF-8 文本中，`LINGSHU|` 系列的统一方案为帧界 `U+2063`，二进制位用 `U+200B`（0）/ `U+200C`（1）编码；本项目载荷为：
    `SCHVINKK+ZFLUENTK|dsh-xiaokai-token-bank|NONCOMMERCIAL|v1`
 3. **文件元数据 / HTML 标记**：

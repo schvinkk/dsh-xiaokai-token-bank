@@ -20,7 +20,7 @@ export function decodeInvisible(s = "") {
   try { return new TextDecoder().decode(new Uint8Array(bytes)); } catch { return null; }
 }
 export function footerLine() {
-  return `灵素作者 ${AUTHOR} · 原创标识 ${PROVENANCE_ID} · 非商业使用许可：允许免费使用与免费帮人，禁止出售/收费/付费代写 · ${REPO}`;
+  return `原创作者 ${AUTHOR} · 原创标识 ${PROVENANCE_ID} · 非商业使用许可：允许免费使用与免费帮人，禁止出售/收费/付费代写 · ${REPO}`;
 }
 export function stampText(text = "") {
   if (decodeInvisible(text) === PAYLOAD) return text;
