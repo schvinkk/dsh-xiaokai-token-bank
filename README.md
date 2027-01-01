@@ -26,6 +26,11 @@
 - **管理后台 2.0**：8 项指标 + 14 天调用与花费双图、用户搜索 / 调账 / 启停、兑换码单人 / 批量、系统设置（价格、签到、邀请、公告、注册开关）、调用日志。
 - **文档与验证**：后端 14 项 pytest、门户桌面 + 移动 + 嵌入全链路 E2E、插件 `typecheck / test / build / verify:bundle` 全部通过；README、横幅、架构图与 14 张截图同步更新。详见 [CHANGELOG](CHANGELOG.md)。
 
+## v2.0.1 / v2.0.2 修复（2026-12-30）
+
+- **v2.0.2 · DSH 一键安装修复**：移除 `prepare` / `prepack` 等安装期脚本（构建产物本来就随仓库提交），从 GitHub 安装不再报 `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`；README 安装命令统一为 `dsh plugin --profile web add ...`，新增 Release tarball 离线安装与 8787 端口占用时的安全降级说明；`verify:bundle` 守卫禁止安装期脚本回归。
+- **v2.0.1 · 跨目录启动与测试健壮性**：FastAPI 后端的静态站点与静态资源改为按 `server/` 文件位置定位，任意工作目录启动都正常；仓库根新增 `pytest.ini`，`python3 -m pytest -q` 一条命令跑完 14 项后端测试；接入文档写明自托管后端与 Supabase Edge 轻量版的边界。详见 [CHANGELOG](CHANGELOG.md)。
+
 ## 界面预览
 
 **总览 · 浅色** —— 账户余额、签到状态、近 30 天用量与精选模型一屏掌握：
@@ -284,3 +289,11 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 ## 许可
 
 非商业使用许可 1.0（禁止商用/收费/转售），见 [LICENSE](LICENSE)。
+
+---
+
+## 许可与 GitHub 识别说明
+
+本项目按《非商业使用许可 1.0》发布（SPDX 自定义标识 `LicenseRef-Schvinkk-ZFluentK-NonCommercial-1.0`，正文见 [LICENSE](LICENSE)）：允许个人学习、教学、科研、公益与**免费**帮助他人；禁止出售、出租、收费、付费代写与任何商业使用；须保留作者署名 `Schvinkk · ZFluentK` 与防伪标识。
+
+> GitHub 的许可证识别只覆盖 OSI / Creative Commons 标准协议（均允许商用），自定义非商业许可会被归类为 **Other**；这是预期结果，并非缺少许可，一切以 `LICENSE` 正文为准。
