@@ -292,6 +292,10 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ---
 
+## 国内镜像（Gitee）
+
+本项目同步托管在 Gitee：[https://gitee.com/schvinkk/dsh-xiaokai-token-bank](https://gitee.com/schvinkk/dsh-xiaokai-token-bank)。两处仓库内容同步更新；Issue / PR 请优先在 GitHub 提交。
+
 ## 许可与 GitHub 识别说明
 
 本项目按《非商业使用许可 1.0》发布（SPDX 自定义标识 `LicenseRef-Schvinkk-ZFluentK-NonCommercial-1.0`，正文见 [LICENSE](LICENSE)）：允许个人学习、教学、科研、公益与**免费**帮助他人；禁止出售、出租、收费、付费代写与任何商业使用；须保留作者署名 `Schvinkk · ZFluentK` 与防伪标识。
