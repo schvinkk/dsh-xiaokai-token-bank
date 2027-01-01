@@ -1,21 +1,30 @@
-MIT License
+dsh-xiaokai-token-bank 非商业使用许可 1.0（dsh-xiaokai-token-bank Non-Commercial License 1.0）
+Copyright (c) 2026 Schvinkk · ZFluentK (https://github.com/schvinkk) — 保留所有权利 / All rights reserved.
 
-Copyright (c) 2026 schvinkk
+本许可适用于仓库 schvinkk/dsh-xiaokai-token-bank 中由 Schvinkk · ZFluentK 原创的源代码、文档、界面、模板、数据与原创素材（下称“本作品”）。第三方依赖、第三方数据与明确标注来源的借鉴部分仍归各自原作者所有，按其原许可证使用。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+一、免费授予的非商业权利（无需付费、无需另行申请）
+在遵守本许可的前提下，任何个人和组织均可免费、不可撤销地：
+1. 下载、安装、运行、复制本作品，用于个人学习、教学、学术研究、公益与非营利活动；
+2. 修改、二次开发本作品，并在非商业目的下分享修改后的版本（须保留本许可、原作者署名、仓库地址与防伪标识）；
+3. 免费帮助他人使用本作品完成分析、审核、修改或学习，只要不向对方收取任何费用。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+二、明确禁止的商业与侵权行为（未经 Schvinkk · ZFluentK 书面许可，一律禁止）
+1. 禁止将本作品或其修改版用于任何商业用途，包括出售、出租、收费许可、按次/按年收取使用费、会员费、订阅费；
+2. 禁止以本作品或其生成的报告、文档、内容为载体，向他人收取“代写费”“代做费”“分析费”“加急费”“指导费”等任何费用；
+3. 禁止将本作品打包进收费软件、付费课程、付费社群、付费咨询或商业服务中销售；
+4. 禁止删改、遮挡、伪造本作品中的版权声明、作者署名、仓库链接、可见页脚标识、不可见水印与文件元数据后分发；
+5. 禁止使用 Schvinkk、ZFluentK 及本项目名称、标识或易混淆的近似标识进行商业宣传、冒名发布或暗示官方授权；
+6. 禁止将借鉴自第三方的开源成果或本作品用于出售、收费或高价代做。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+三、商业授权
+如确需商业使用，必须事先取得 Schvinkk · ZFluentK 的单独书面授权（通过 GitHub 仓库 Issues 联系）。未获授权的一切商业行为均属侵权。
+
+四、注明来源与分发条件
+再分发本作品或其修改版时，必须同时附带本许可全文、原始仓库地址 https://github.com/schvinkk/dsh-xiaokai-token-bank 与原作者 Schvinkk · ZFluentK 的署名，并保留原有标识与不可见水印（不得清除）。
+
+五、免责声明
+本作品按“现状”提供，不附带任何明示或暗示的担保。在任何情况下，作者（Schvinkk · ZFluentK）或版权持有人均不对因使用本作品产生的任何索赔、损害或其他责任负责。本作品输出仅为科研/教育/创作辅助，不构成医疗、法律或投资建议。
+
+六、其他
+本许可是本作品的完整许可；与本许可冲突的旧授权文件（包括历史版本中的 MIT 许可）自本版本起以本许可为准，历史版本按其发布时的许可继续有效。
